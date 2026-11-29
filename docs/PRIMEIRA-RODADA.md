@@ -79,6 +79,7 @@ Settings → Chaves e acessos: `ANTHROPIC_API_KEY` (ou `SUPER_FACTORY_BUILDER_MO
 | Disjuntor aberto em `owner/repo` | 3 execuções seguidas paradas (ou 5 na hora) | Leia o motivo de cada parada (`lerCard`), resolva a causa e só então `retomarDisjuntor`, com o seu nome |
 | Teto de tokens atingido | O card gastou o que o passo 2 permite | A mensagem diz qual variável subir; `0` desliga o teto |
 | Clone falhou, token sem acesso | Permissão ou SSO do token | `verificarTokenGithub` (passo 3) |
+| Mensagem grande (um plano colado inteiro, mais de ~27,5 mil tokens) | Não é erro: a Factory encurta a mensagem, guarda o texto inteiro num anexo e o Chief lê o resto com `lerAnexo`, parte por parte | Nada. Se quiser que textos maiores cheguem inteiros ao modelo, suba `SUPER_FACTORY_LIMITE_CONTEXTO` (gasta mais por chamada). Texto que é do projeto rende mais no repositório (`docs/`) |
 | Critério `NOT_RUN` | O construtor não apontou teste, ou o teste não está no diff | Revisão humana no PR: é cobertura declarada, não prova |
 
 ## Depois da rodada

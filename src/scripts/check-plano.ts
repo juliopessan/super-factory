@@ -158,5 +158,108 @@ function pedido(cards: unknown[], extra: Record<string, unknown> = {}) {
   assert.equal(lerEstado().cards.length, antes, 'nada foi aberto')
 }
 
+// ---------- uma mensagem grande demais NÃO é recusada: a Factory a encurta e guarda o resto num anexo ----------
+{
+  const { AjustarMensagemGrande, limiteDeContexto, estimarTokens, RESERVA_DAS_INSTRUCOES, LIMITE_PADRAO_DE_CONTEXTO, PREVIA_EM_CARACTERES } = await import('../super-factory/processors/mensagem-grande.ts')
+  const { guardarAnexo, lerParteDoAnexo, dividir, TAMANHO_DA_PARTE, MAXIMO_DO_ANEXO } = await import('../factory/anexos.ts')
+  assert.equal(limiteDeContexto({}), 32_000)
+  assert.equal(limiteDeContexto({ SUPER_FACTORY_LIMITE_CONTEXTO: '64000' }), 64_000)
+  for (const ruim of ['100', 'abc', '300000', '31999.5', '-5', '']) assert.equal(limiteDeContexto({ SUPER_FACTORY_LIMITE_CONTEXTO: ruim }), LIMITE_PADRAO_DE_CONTEXTO, `"${ruim}" volta ao padrão`)
+
+  const msg = (role: string, texto: string, comPartes = true) => ({ id: `m${Math.random()}`, role, createdAt: new Date(), content: { format: 2, content: texto, ...(comPartes ? { parts: [{ type: 'text', text: texto }] } : {}) } }) as never
+  const texto = (m: never) => (m as { content: { content: string } }).content.content
+  const rodar = (p: InstanceType<typeof AjustarMensagemGrande>, mensagens: unknown[]) => p.processInput({ messages: mensagens as never, abort: () => { throw new Error('não devia recusar') } } as never)
+  const p = new AjustarMensagemGrande(32_000)
+  const orcamento = 32_000 - RESERVA_DAS_INSTRUCOES
+  assert.equal(estimarTokens('a'.repeat(400)), 100)
+
+  // cabe: passa intacto, e nenhum anexo é criado
+  const curta = [msg('user', 'Valide o plano da demanda.')]
+  assert.equal(await rodar(p, curta), curta as never)
+  const noLimite = [msg('user', 'x'.repeat(orcamento * 4))]
+  assert.equal(await rodar(p, noLimite), noLimite as never, 'exatamente no orçamento ainda passa')
+  assert.equal(fs.existsSync(path.join(diretorio, 'anexos')), false, 'sem mensagem grande, sem anexo')
+
+  // o caso real: um plano colado de ~30 mil tokens. Em vez de bloquear, encurta e guarda
+  const linha = 'Etapa 3: o relatório de pedidos deve listar o cliente, o valor e a data de cada pedido do mês.\n'
+  const plano = linha.repeat(Math.ceil(120_000 / linha.length))
+  const nPartes = dividir(plano).length
+  assert.ok(nPartes >= 3 && nPartes <= 4, `um plano de ~120 mil caracteres vira 3 ou 4 partes (deu ${nPartes})`)
+  const [ajustada] = (await rodar(p, [msg('user', plano)])) as unknown as Array<{ role: string; content: { content: string; parts: Array<{ type: string; text: string }> } }>
+  assert.equal(ajustada!.role, 'user')
+  assert.ok(ajustada!.content.content.startsWith(plano.slice(0, PREVIA_EM_CARACTERES)), 'a prévia é o começo do texto')
+  assert.ok(estimarTokens(ajustada!.content.content) < orcamento, 'agora cabe no limite')
+  assert.match(ajustada!.content.content, /\[Mensagem encurtada pela Factory: tinha cerca de 30\.\d{3} tokens e o limite por mensagem é 27\.500\./)
+  assert.match(ajustada!.content.content, new RegExp(`anexo AN-[0-9a-f]{10}: leia com lerAnexo \\(parte 1 a ${nPartes}\\)`))
+  assert.match(ajustada!.content.content, /não peça para a pessoa colar de novo/)
+  assert.equal(ajustada!.content.parts.length, 1)
+  assert.equal(ajustada!.content.parts[0]!.text, ajustada!.content.content, 'as partes de texto acompanham o conteúdo')
+
+  // o anexo guarda o texto inteiro, e as partes, juntas, são o original
+  const id = /AN-[0-9a-f]{10}/.exec(ajustada!.content.content)![0]
+  const partes: string[] = []
+  for (let i = 1; ; i++) {
+    const r = lerParteDoAnexo(id, i)
+    assert.ok(r.ok, r.ok ? '' : r.erro)
+    partes.push(r.ok ? r.texto : '')
+    if (r.ok && i === r.partes) break
+  }
+  assert.equal(partes.length, nPartes)
+  assert.ok(partes.every((x) => x.length <= TAMANHO_DA_PARTE), 'cada parte cabe folgada no contexto')
+  assert.equal(partes.join(''), plano, 'nada se perde: as partes juntas são o texto original')
+  assert.ok(partes.slice(0, -1).every((x) => x.endsWith('\n')), 'as partes são cortadas em quebra de linha')
+
+  // idempotente: a mesma mensagem dá o mesmo anexo
+  assert.equal(guardarAnexo(plano).id, id)
+  assert.equal(fs.readdirSync(path.join(diretorio, 'anexos')).length, 1)
+
+  // erros claros, e nada de caminho solto
+  assert.match(lerParteDoAnexo('AN-0000000000', 1).ok ? '' : (lerParteDoAnexo('AN-0000000000', 1) as { erro: string }).erro, /Não achei o anexo/)
+  assert.match((lerParteDoAnexo('../../etc/passwd', 1) as { erro: string }).erro, /id de um anexo/)
+  assert.match((lerParteDoAnexo(id, 9) as { erro: string }).erro, new RegExp(`tem ${nPartes} parte\\(s\\): peça de 1 a ${nPartes}`))
+  assert.match((lerParteDoAnexo(id, 0) as { erro: string }).erro, new RegExp(`peça de 1 a ${nPartes}`))
+
+  // segredo colado no texto não vai para o disco
+  const comSegredo = `${'Contexto do plano com bastante texto. '.repeat(4000)} token ghp_${'Q'.repeat(36)} fim.`
+  const a = guardarAnexo(comSegredo)
+  assert.equal(partesJuntas(a.id).includes('ghp_'), false, 'o anexo guarda o texto sem segredo')
+
+  // anexo enorme é cortado em 2 MB, e o aviso diz
+  const gigante = 'g'.repeat(MAXIMO_DO_ANEXO + 5000)
+  const g = guardarAnexo(gigante)
+  assert.equal(g.cortado, true)
+  assert.equal(g.caracteres, MAXIMO_DO_ANEXO)
+  assert.equal(dividir('').length, 1)
+
+  // anexo velho (mais de 14 dias) é apagado quando outro é guardado
+  const velho = path.join(diretorio, 'anexos', `AN-aaaaaaaaaa.txt`)
+  fs.writeFileSync(velho, 'antigo')
+  fs.utimesSync(velho, new Date(Date.now() - 20 * 86_400_000), new Date(Date.now() - 20 * 86_400_000))
+  guardarAnexo('um texto novo qualquer para disparar a limpeza dos anexos antigos')
+  assert.equal(fs.existsSync(velho), false)
+
+  // só a última mensagem do usuário é ajustada; o histórico e o resto ficam como estão
+  const historico = [msg('user', 'h'.repeat(200_000)), msg('assistant', 'ok'), msg('user', 'E agora?')]
+  assert.equal(await rodar(p, historico), historico as never)
+  const mistas = [msg('assistant', 'oi'), msg('user', 'u'.repeat(150_000), false), msg('assistant', 'depois')]
+  const saida = (await rodar(p, mistas)) as unknown as Array<{ role: string }>
+  assert.deepEqual(saida.map((m) => m.role), ['assistant', 'user', 'assistant'])
+  assert.equal(saida[0], mistas[0] as never)
+  assert.match(texto(saida[1] as never), /Mensagem encurtada pela Factory/)
+  // com o limite subido pelo operador, a mesma mensagem passa inteira
+  const grande = [msg('user', plano)]
+  assert.equal(await rodar(new AjustarMensagemGrande(64_000), grande), grande as never)
+
+  function partesJuntas(anexo: string) {
+    let tudo = ''
+    for (let i = 1; ; i++) {
+      const r = lerParteDoAnexo(anexo, i)
+      if (!r.ok) return tudo
+      tudo += r.texto
+      if (i === r.partes) return tudo
+    }
+  }
+}
+
 fs.rmSync(diretorio, { recursive: true, force: true })
 console.log('check-plano: ok')

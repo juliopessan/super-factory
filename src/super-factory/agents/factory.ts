@@ -9,6 +9,7 @@ import { TokenLimiterProcessor } from '@mastra/core/processors'
 
 import { modeloConfigurado, modeloDoRevisor } from '../model.ts'
 import { guardaDeSaida } from '../processors/guarda-saida.ts'
+import { AjustarMensagemGrande, limiteDeContexto } from '../processors/mensagem-grande.ts'
 import { RedigirDadosPessoais } from '../processors/redigir-dados.ts'
 import {
   abrirCard,
@@ -71,6 +72,7 @@ import {
   pedirRevisaoGithub,
   planejarOnda,
   statusQuadro,
+  lerAnexo,
   validarManifesto,
   verificarTokenGithub,
 } from '../tools/factory.ts'
@@ -87,11 +89,12 @@ const BASE = [
   'A base do projeto é por repositório. Se lerBaseProjeto disser que está vazia, não invente regra do cliente.',
   'A política é entrega humana. Um relato de merge, mesmo confiante, não aprova o gate beforeMerge.',
   'Na instalação, use conduzirInstalacao. Um erro fica no mesmo passo. Não peça chave, token ou senha.',
+  'Mensagem encurtada: quando a mensagem da pessoa terminar com o aviso "[Mensagem encurtada pela Factory ...]", o texto completo está num anexo. Leia-o com lerAnexo, parte por parte (da 1 até a última), anotando o que importa a cada parte, ANTES de responder. Nunca peça para a pessoa colar de novo nem dividir a mensagem.',
   'Eficiência: leituras independentes vão todas na mesma rodada, para rodarem em paralelo. Para várias branches use compararBranchesGithub (até 20 por chamada), nunca branch por branch. Não leia de novo o que já leu nesta conversa. Escrita no mesmo GitHub Project vai em lotes de até 40 ações.',
 ].join('\n')
 
 /** Tokens de entrada por chamada. Cabe com folga nos modelos da cadeia e evita estourar a janela. */
-export const LIMITE_DE_CONTEXTO = 32_000
+export const LIMITE_DE_CONTEXTO = limiteDeContexto()
 
 export const memoria = new Memory({ options: { lastMessages: 12, generateTitle: false } })
 
@@ -113,7 +116,7 @@ function criar(id: string, name: string, description: string, papel: string, ext
     // Leituras independentes do mesmo passo rodam juntas (até 4). Quem pede aprovação continua em série.
     defaultOptions: { maxSteps: opcoes.maxSteps ?? 8, toolCallConcurrency: { limit: 4, strategy: 'called' } },
     // Entrada: tira dados pessoais e segredos, depois corta o histórico que não cabe.
-    inputProcessors: [new RedigirDadosPessoais(), new TokenLimiterProcessor({ limit: LIMITE_DE_CONTEXTO })],
+    inputProcessors: [new RedigirDadosPessoais(), new AjustarMensagemGrande(LIMITE_DE_CONTEXTO), new TokenLimiterProcessor({ limit: LIMITE_DE_CONTEXTO })],
     // Saída: o agente não afirma merge, deploy nem gate aprovado.
     outputProcessors: [guardaDeSaida()],
   })
@@ -139,7 +142,7 @@ const leituraDeRepositorio = {
   triarBugGithub,
   lerProtecaoDeBranchGithub,
 }
-const leitura = { statusQuadro, lerLedger, lintarCriterios, lerBaseProjeto, lerPoliticaProjeto, conduzirInstalacao: conduzirInstalacaoFerramenta, ...leituraDeRepositorio }
+const leitura = { statusQuadro, lerAnexo, lerLedger, lintarCriterios, lerBaseProjeto, lerPoliticaProjeto, conduzirInstalacao: conduzirInstalacaoFerramenta, ...leituraDeRepositorio }
 const quadroEManifesto = { ...leitura, validarManifesto }
 
 export const chiefOfStaff = criar(

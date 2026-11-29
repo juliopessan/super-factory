@@ -51,6 +51,7 @@ export const ETAPAS_POR_FERRAMENTA: Record<string, { peso: number; sugestao: str
   proporLicoes: { peso: 6, sugestao: 'Aprove a lição que fizer sentido, em meu nome' },
   lerLicoes: { peso: 4, sugestao: 'Alguma lição aprovada piorou o resultado? Quero retirar' },
   decidirLicaoDoConstrutor: { peso: 7, sugestao: 'Como está a pontuação depois dessa lição?' },
+  lerAnexo: { peso: 3, sugestao: 'Leia o resto do anexo e monte o plano' },
   validarPlano: { peso: 6, sugestao: 'Abra os cards desse plano e inicie a onda' },
   pedirDecisao: { peso: 6, sugestao: 'Responda ao pedido de decisão em meu nome' },
   pedirDecisaoDeCriterio: { peso: 6, sugestao: 'Mostre o pedido para eu decidir sobre o critério' },

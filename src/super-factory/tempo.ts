@@ -55,6 +55,7 @@ export const VERBOS_POR_FERRAMENTA: Record<string, string> = {
   medirResultadoDosPrs: 'Vendo o que aconteceu com os PRs…',
   lerCard: 'Lendo o card…',
   lerOnda: 'Lendo a onda…',
+  lerAnexo: 'Lendo o anexo…',
   validarPlano: 'Validando o plano…',
   pedirDecisao: 'Abrindo o pedido de decisão…',
   pedirDecisaoDeCriterio: 'Abrindo o pedido sobre o critério…',
