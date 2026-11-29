@@ -496,6 +496,10 @@ Clique em **Analisar** para ver o que será instalado e em **Instalar** para con
 
 Instalar, publicar e proteger o acesso.
 
+### Antes da primeira rodada real
+
+Com a Factory no ar, falta provar a esteira inteira de verdade (da demanda ao PR). O checklist de seis passos (imagem do sandbox, tetos baixos, diagnóstico sem custo, proteção da `main`, chave do construtor e o primeiro card), com o que fazer quando algo falha, está em [docs/PRIMEIRA-RODADA.md](docs/PRIMEIRA-RODADA.md).
+
 ### Deploy numa VPS
 
 Um kit em `deploy/` instala a Super Factory numa VPS Ubuntu 22.04 ou 24.04, com o modo autônomo ligado. O instalador olha o que a VPS já tem e escolhe o caminho sozinho:
@@ -593,7 +597,7 @@ A landing traz o FAQ visível, dados estruturados (schema.org: `WebSite`, `Softw
 | `src/scripts/check.ts` | Checagem do ciclo, sem shell e sem suíte de produto |
 | `src/scripts/check-slop.ts`, `check-extras.ts`, `check-fabrica.ts`, `check-plano.ts` | Auditoria de slop no diff; convenções do repositório e o CI, no shell de verdade; resultado por critério em cinco estados, pedido de decisão e disjuntor; validar o plano e o que falta de uma pessoa na onda |
 | `.github/workflows/ci.yml` | O CI da própria Factory: `npm ci`, `npm run check` e `npm audit --omit=dev` em cada PR e em cada push na `main`, só com permissão de leitura e sem segredo |
-| `docs/` | Roteiros e estado: [ROADMAP-VERIFICACAO](docs/ROADMAP-VERIFICACAO.md), [ENSAIO-REAL](docs/ENSAIO-REAL.md) (o roteiro do primeiro repositório de verdade) e [RSI](docs/RSI.md) |
+| `docs/` | Roteiros e estado: [ROADMAP-VERIFICACAO](docs/ROADMAP-VERIFICACAO.md), [PRIMEIRA-RODADA](docs/PRIMEIRA-RODADA.md) (o checklist antes da primeira rodada real), [ENSAIO-REAL](docs/ENSAIO-REAL.md) (o roteiro do primeiro repositório de verdade) e [RSI](docs/RSI.md) |
 | `src/scripts/e2e.ts` | Teste de ponta a ponta, pela API e no navegador |
 | `factory.json` | Manifesto: estágios, o gate do merge, oito papéis, evidência |
 
