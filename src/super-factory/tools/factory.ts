@@ -35,6 +35,7 @@ import { editarCard as editarCardDoQuadro, lerCardCompleto, moverCard as moverCa
 import { acompanharLicoes, decidirLicao, proporLicoes as proporLicoesDoQuadro } from '../../factory/licoes.ts'
 import { gastoDoDia, lerTetos, resumoDeCusto } from '../../factory/custo.ts'
 import { abrirPedido, abrirPedidoDeCriterio, cancelarPedido, listarPedidos, resolverVencidos, responderPedido, resumoDosPedidos } from '../../factory/decisoes.ts'
+import { lerParteDoAnexo } from '../../factory/anexos.ts'
 import { CardDoPlanoSchema, validarPlano as validarPlanoDaDemanda } from '../../factory/plano.ts'
 import { chaveDoRepositorio, ensaiarDisjuntor, lerConfigDoDisjuntor, resumoDoDisjuntor, retomarDisjuntor as retomarDisjuntorDoRepositorio } from '../../factory/disjuntor.ts'
 import { anexarCI, listarOndas, visaoDaOnda } from '../../factory/ondas.ts'
@@ -324,6 +325,18 @@ export const retomarDisjuntor = createTool({
   execute: async ({ repositorio, autor }) => {
     const r = retomarDisjuntorDoRepositorio(repositorio, autor)
     return { ok: r.ok, resumo: r.nota }
+  },
+})
+
+export const lerAnexo = createTool({
+  id: 'ler-anexo',
+  description: 'Lê uma PARTE do texto completo de uma mensagem que a Factory encurtou por ser grande demais (o aviso "[Mensagem encurtada pela Factory ...]" traz o id AN-… e o número de partes). Cada parte tem cerca de 40 mil caracteres. Leia da parte 1 até a última, anotando o que importa a cada uma, antes de responder; as partes antigas saem do contexto conforme você avança. O texto já está sem segredos. Só lê.',
+  inputSchema: z.object({ id: z.string().regex(/^AN-[0-9a-f]{10}$/).describe('Id do anexo, do aviso na mensagem.'), parte: z.number().int().min(1).max(60).optional().describe('Número da parte (padrão: 1).') }),
+  outputSchema: z.object({ ok: z.boolean(), id: z.string(), parte: z.number().nullable(), partes: z.number().nullable(), texto: z.string(), resumo: z.string() }),
+  execute: async ({ id, parte }) => {
+    const r = lerParteDoAnexo(id, parte ?? 1)
+    if (!r.ok) return { ok: false, id, parte: null, partes: null, texto: '', resumo: r.erro }
+    return { ok: true, id, parte: r.parte, partes: r.partes, texto: r.texto, resumo: `Parte ${r.parte} de ${r.partes} do anexo ${id}.${r.parte < r.partes ? ` Falta ler da ${r.parte + 1} à ${r.partes}.` : ' Era a última.'}` }
   },
 })
 

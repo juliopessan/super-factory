@@ -439,6 +439,10 @@ Para o beta interno, veja [docs/BETA.md](docs/BETA.md): checklist de pré-voo, r
 
 O Studio abre uma conversa nova toda vez que você volta para o agente, e a anterior fica na lista de threads. A Factory lembra a última conversa de cada agente (neste navegador) e a reabre quando você volta pelo menu ou pela lista. O trabalho do agente continua no servidor enquanto você está em outra tela: ao voltar, a conversa mostra a pergunta, o botão de parar indica que ainda está rodando e a resposta aparece quando termina. **New Thread** continua começando uma conversa nova.
 
+### Mensagens grandes
+
+Cada chamada ao modelo tem um limite de contexto (32 mil tokens; `SUPER_FACTORY_LIMITE_CONTEXTO`). Uma mensagem que sozinha passa disso **não é recusada**: a Factory a encurta (a prévia fica na conversa), guarda o texto inteiro, já sem segredos, num **anexo** ao lado do estado e avisa o agente, que lê o resto com `lerAnexo`, parte por parte (40 mil caracteres cada, até 2 MB; os anexos somem em 14 dias). Dá para colar um plano grande no chat do Chief sem dividir nem repetir.
+
 ### Verbos e segundos no chat do Studio
 
 Enquanto um agente trabalha, uma linha acima do campo de texto mostra um verbo do projeto e os segundos, como no Claude Code: `✻ Conferindo evidência… (12s)`. Cada agente tem o próprio vocabulário (o QA fala de evidência e `NOT_RUN`, o Security de segredo e gate, o PR Review de diff e critérios, o Chief de quadro e onda), e quando a mensagem já mostra o nome de uma ferramenta o verbo diz o que ela faz (`Importando as issues etiquetadas…`, `Criando o Project…`). Quando o agente termina, a mensagem ganha `✻ Trabalhou por 1m 15s`; a nota volta quando a conversa é reaberta no mesmo navegador. O Studio só mostra um ponto pulsando nessa hora, então a linha é da Factory (`src/super-factory/tempo.ts`). O tempo é guardado só no navegador de quem usou, e o ícone não gira para quem pede menos movimento.
