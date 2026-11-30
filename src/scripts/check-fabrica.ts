@@ -19,6 +19,8 @@ const { lerCardCompleto, editarCard } = await import('../factory/cards.ts')
 const { visaoDaOnda } = await import('../factory/ondas.ts')
 const { prepararOnda } = await import('../factory/preparar-onda.ts')
 const { lerEstado, atualizarEstado } = await import('../factory/store.ts')
+const pz = await import('../factory/pausa-do-modelo.ts')
+const { contextoInicial } = await import('../factory/autonomo.ts')
 
 const T0 = new Date('2026-11-26T10:00:00Z')
 const depois = (min: number) => new Date(T0.getTime() + min * 60_000)
@@ -339,6 +341,68 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
   assert.match(e2.resumo, /abriria/)
   assert.equal(JSON.stringify(lerEstado().disjuntor), antes, 'o ensaio não grava nada')
   assert.match(dj.ensaiarDisjuntor('acme/novo', 3, desligado, lerEstado(), T0).resumo, /desligado/)
+}
+
+
+// ---------- pausa automática por limite do provedor do modelo ----------
+{
+  const ANTHROPIC = 'You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.'
+  const agora = new Date('2026-11-30T10:40:00Z')
+  // Reconhece as respostas dos provedores, nunca um número solto.
+  for (const m of [ANTHROPIC, 'Your credit balance is too low to access the Anthropic API.', 'Error: insufficient_quota', 'Insufficient Balance', 'rate_limit_error: Number of request tokens has exceeded your per-minute rate limit', 'Overloaded', '429 Too Many Requests', 'Failed after 3 attempts. Last error: overloaded_error']) assert.ok(pz.ehLimiteDoModelo(m), m)
+  for (const m of ['Os testes falharam: expected 429, got 200', 'A instalação falhou: npm ERR! code E404', 'git push rejected']) assert.equal(pz.ehLimiteDoModelo(m), false, m)
+  // Hora de retorno: Anthropic, ISO, retry-after; sem hora, espera padrão pela origem.
+  assert.equal(pz.horaDeRetorno(ANTHROPIC, agora)!.toISOString(), '2026-12-01T00:00:00.000Z')
+  assert.equal(pz.horaDeRetorno('quota resets at 2026-11-30T12:00:00Z', agora)!.toISOString(), '2026-11-30T12:00:00.000Z')
+  assert.equal(pz.horaDeRetorno('rate limit, retry after 30 seconds', agora)!.getTime(), agora.getTime() + 30_000)
+  assert.equal(pz.horaDeRetorno('Please try again in 2m', agora)!.getTime(), agora.getTime() + 120_000)
+  assert.equal(pz.horaDeRetorno('regain access on 2026-11-01 at 00:00 UTC', agora), null, 'data no passado não vale')
+  assert.equal(pz.horaDeRetorno('Overloaded', agora), null)
+
+  // Um card para por limite: pausa gravada, card em ready, motivo reescrito, e o disjuntor não conta.
+  const R = 'acme/pausa'
+  const est = contextoInicial({ titulo: 'Filtro de datas com hora', descricao: 'Aceitar intervalo com hora no filtro de pedidos da API.', criterios: 'O endpoint devolve 400 quando o fim é anterior ao início.', provedor: 'github', repositorio: R, branchBase: 'main' }).estado
+  assert.equal(est.parado, false, 'o pedido do teste passa na triagem')
+  const parado = pz.pararPorErro(est, ANTHROPIC, false, agora)
+  assert.equal(parado.parado, true)
+  assert.equal(parado.card.coluna, 'ready', 'limite do modelo devolve o card para ready')
+  assert.match(parado.motivo!, /^Limite do provedor do modelo: .*2026-12-01 00:00 UTC.*Não é falha do repositório.*regain access/)
+  assert.equal(dj.paradaNaoContaComoFalha(parado.motivo), true)
+  assert.equal(dj.registrarDesfecho({ repositorio: R, cardId: parado.card.id, ok: false, motivo: parado.motivo }), null, 'o disjuntor ignora o limite do modelo')
+  assert.equal(lerEstado().pausaDoModelo!.ate, '2026-12-01T00:00:00.000Z')
+  assert.equal(lerEstado().pausaDoModelo!.origem, 'gasto')
+
+  // Erro comum continua blocked; ensaio nunca pausa.
+  assert.equal(pz.pararPorErro(est, 'O Docker não respondeu.', false, agora).card.coluna, 'blocked')
+  assert.equal(pz.pararPorErro(est, ANTHROPIC, true, agora).card.coluna, 'blocked')
+
+  // A pausa nunca encurta: um rate limit curto depois do limite de gasto mantém a hora mais distante.
+  pz.registrarLimiteDoModelo('rate_limit_error, retry after 10 seconds', agora)
+  assert.equal(lerEstado().pausaDoModelo!.ate, '2026-12-01T00:00:00.000Z')
+
+  // Enquanto vale: bloqueia a onda (antes de qualquer coisa) e aparece nas pendências; o ensaio passa.
+  assert.match(pz.bloqueioDaPausa(lerEstado(), agora)!, /em pausa até 2026-12-01 00:00 UTC.*limite de gasto/)
+  const pedido = { titulo: 'Filtro de datas', descricao: 'Aceitar intervalo com hora no filtro de pedidos da API.', criterios: 'O endpoint devolve 400 quando o fim é anterior ao início.', provedor: 'github' as const, repositorio: R, branchBase: 'main', branchHead: '' }
+  // prepararOnda usa o relógio real: a pausa daqui vale por uma hora a partir de agora.
+  atualizarEstado((e) => ({ ...e, pausaDoModelo: { ...e.pausaDoModelo!, ate: new Date(Date.now() + 3_600_000).toISOString() } }))
+  const bloqueada = await prepararOnda({ pedidos: [pedido] }, {})
+  assert.equal(bloqueada.ok, false)
+  assert.match(bloqueada.nota, /^BLOCKED: Limite do provedor do modelo: em pausa até/)
+  assert.equal((await prepararOnda({ pedidos: [pedido], ensaio: true }, {})).ok, true, 'o ensaio não usa modelo e não pausa')
+
+  // Termina sozinha na hora de retorno.
+  assert.equal(pz.pausaAtiva(lerEstado(), new Date('2026-12-01T00:00:01Z')), null)
+  assert.equal(pz.bloqueioDaPausa(lerEstado(), new Date('2026-12-01T00:00:01Z')), null)
+
+  // Sem hora na mensagem: espera padrão pela origem.
+  atualizarEstado((e) => ({ ...e, pausaDoModelo: null }))
+  pz.registrarLimiteDoModelo('Overloaded', agora)
+  assert.equal(Date.parse(lerEstado().pausaDoModelo!.ate) - agora.getTime(), pz.ESPERA_PADRAO_MS.sobrecarga)
+
+  // Liberar antes da hora (a pedido da pessoa).
+  assert.equal(pz.liberarPausaDoModelo(agora).ok, true)
+  assert.equal(lerEstado().pausaDoModelo, null)
+  assert.equal(pz.liberarPausaDoModelo(agora).ok, false)
 }
 
 // ---------- o estado guarda tudo e sobrevive à releitura ----------

@@ -12,6 +12,7 @@ import {
 } from '../../factory/autonomo.ts'
 import { lerConfigDeMelhoria } from '../../factory/melhoria.ts'
 import { bloqueioDoDisjuntor, registrarDesfecho } from '../../factory/disjuntor.ts'
+import { bloqueioDaPausa, paraReady, pararPorErro } from '../../factory/pausa-do-modelo.ts'
 import { melhoradorComAgente } from '../agents/melhorador.ts'
 import { gastoDoDia, lerTetos, registrarGasto } from '../../factory/custo.ts'
 import { guardarCapturaDoApp, guardarMapaDoRepositorio } from '../../factory/artefatos.ts'
@@ -99,10 +100,12 @@ function passo(fase: FaseAutonomo, ultima: boolean) {
       try {
         saida = await fase.executar(contexto, ensaio ? depsDeEnsaio() : depsDoAmbiente(), sessao)
       } catch (erro) {
-        saida = { ...contexto, estado: parar(contexto.estado, erro instanceof Error ? erro.message : `A fase ${fase.titulo} falhou.`) }
+        // Limite do provedor do modelo (gasto, cota, ritmo, sobrecarga): pausa a Factory e devolve o card para ready.
+        // Só o erro lançado conta, nunca a saída dos testes do repositório (um teste de rate limit não pausa nada).
+        saida = { ...contexto, estado: pararPorErro(contexto.estado, erro instanceof Error ? erro.message : `A fase ${fase.titulo} falhou.`, ensaio) }
       }
       if (ensaio && ultima && !saida.estado.parado) saida = { ...saida, estado: marcarEnsaio(saida.estado) }
-      // Disjuntor: uma execução que parou depois da triagem é falha do repositório (ensaio não conta; teto e disjuntor também não).
+      // Disjuntor: uma execução que parou depois da triagem é falha do repositório (ensaio não conta; teto, disjuntor e limite do modelo também não).
       if (!ensaio && saida.estado.parado && fase.id !== 'triar') registrarDesfecho({ repositorio: saida.estado.card.repositorio, cardId: saida.estado.card.id, ok: false, motivo: saida.estado.motivo })
       // Logs do Studio: uma linha por fase, com o card, o tempo e, se parou, o motivo (sem segredo).
       const dados = { card: saida.estado.card.id, fase: fase.id, ensaio, duracaoMs: Date.now() - inicio }
@@ -140,6 +143,12 @@ const preparar = createStep({
     const bloqueio = ensaio ? null : bloqueioDoDisjuntor(contexto.estado.card.repositorio)
     if (bloqueio) {
       const estado = persistir(parar(contexto.estado, bloqueio))
+      throw new Error(`Parou em Receber o pedido: ${estado.motivo}`)
+    }
+    // Modelo em pausa por limite do provedor: o card fica em ready e nada começa (não gasta e não conta como falha).
+    const pausa = ensaio ? null : bloqueioDaPausa()
+    if (pausa) {
+      const estado = persistir(paraReady(parar(contexto.estado, pausa)))
       throw new Error(`Parou em Receber o pedido: ${estado.motivo}`)
     }
     const temModelo = ensaio || process.env.ANTHROPIC_API_KEY || process.env.SUPER_FACTORY_BUILDER_MODEL
