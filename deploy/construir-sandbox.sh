@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Constrói a imagem do sandbox dos cards (com Python e pip) e liga a Factory a ela.
 #   sudo bash /opt/super-factory/deploy/construir-sandbox.sh [--com-ffmpeg] [--com-browser] [--python 3.13]
-# Faz: constrói a imagem, confere que python3, pip e git funcionam dentro dela, grava
+# Faz: constrói a imagem, confere que python3, pip e git funcionam dentro dela, cria a âncora
+# que protege a imagem de limpezas automáticas (deploy/ancorar-sandbox.sh), grava
 # SUPER_FACTORY_SANDBOX_IMAGE no .env (com cópia do anterior) e recria o container da Factory.
 # Não mexe em nenhum outro projeto da VPS.
 set -euo pipefail
@@ -50,6 +51,9 @@ if [ "$COM_BROWSER" = 1 ]; then
   docker run --rm "$IMAGEM" bash -lc 'NODE_PATH="$(npm root -g)" node -e "const {chromium}=require(\"playwright\");chromium.launch({args:[\"--no-sandbox\"]}).then(b=>b.close()).then(()=>console.log(\"navegador ok\"))"' | sed 's/^/   /' \
     || { echo "✗ A imagem foi construída, mas o navegador não abriu."; exit 1; }
 fi
+
+# Âncora: impede que limpezas de imagens (cron com `docker image prune -af`) apaguem a imagem entre um card e outro.
+bash "$PASTA/deploy/ancorar-sandbox.sh" "$IMAGEM" || echo "⚠ Não consegui criar a âncora; a imagem pode ser apagada por limpezas automáticas."
 
 COPIA=".env.antes-do-sandbox-$(date +%Y%m%d-%H%M%S)"
 cp -p .env "$COPIA"

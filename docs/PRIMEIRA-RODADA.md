@@ -26,6 +26,16 @@ sudo bash /opt/super-factory/deploy/construir-sandbox.sh
 
 (`--com-browser` se os cards precisam abrir o app no navegador; `--python 3.13` se o projeto exige Python novo.) Sem a imagem, o preflight dá **BLOCKED** com este mesmo conserto, antes de abrir qualquer card.
 
+O script também cria a **âncora** `super-factory-sandbox-ancora`: um container parado em `sleep infinity` (sem rede, só leitura, 16 MB) que usa a imagem. Muitas VPS vêm com um cron de limpeza (`/etc/cron.d/docker-image-prune`, com `docker image prune -af --filter "until=24h"`) que apaga toda imagem sem container. Com a âncora de pé, a imagem do sandbox não é apagada. O `atualizar.sh` confere a âncora a cada atualização e a recria se faltar. Para conferir na mão:
+
+```bash
+docker ps --filter name=super-factory-sandbox-ancora
+```
+
+```bash
+sudo bash /opt/super-factory/deploy/ancorar-sandbox.sh
+```
+
 ## 2. Tetos baixos na primeira vez (`/opt/super-factory/.env`)
 
 Os padrões (600 mil tokens por card, 2 milhões por onda, 6 milhões por dia) são largos demais para uma estreia:
@@ -107,7 +117,7 @@ docker exec super-factory sh -c 'cd /app && node -e "const D=require(\"dockerode
 
 | Resultado | Causa | Conserto |
 |---|---|---|
-| 1º vazio | A imagem foi apagada (limpeza de imagens, `prune`) | `sudo bash /opt/super-factory/deploy/construir-sandbox.sh` e descubra quem limpou |
+| 1º vazio | A imagem foi apagada por uma limpeza de imagens (`prune`), em geral um cron em `/etc/cron.d/` | `sudo bash /opt/super-factory/deploy/construir-sandbox.sh`, que reconstrói e cria a âncora que impede a próxima limpeza de apagá-la |
 | 2º sem `SUPER_FACTORY_SANDBOX_IMAGE`, ou com outro nome | O `.env` não chegou ao container, ou o nome tem um erro | Corrija a linha no `.env` e recrie o container (`atualizar.sh`) |
 | 3º sem `/var/run/docker.sock` | O compose instalado na VPS (`/docker/super-factory/docker-compose.yml`) não monta o socket | Acrescente `- /var/run/docker.sock:/var/run/docker.sock` em `volumes:` e recrie |
 | O teste definitivo diz `ERRO 404` com a imagem no 1º | A Factory fala com outro daemon | Confira `DOCKER_HOST` no 2º e o socket no 3º |
