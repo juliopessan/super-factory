@@ -56,10 +56,13 @@ export const IMAGEM_AUSENTE = /pull access denied|manifest unknown|repository do
 export class ErroDeImagemAusente extends Error {
   // Sem "parameter properties": o Node em modo strip-only (npm run check) não as aceita.
   imagem: string
+  /** O começo da mensagem original do Docker, para o diagnóstico (a mensagem inteira pode ter segredos e é longa). */
+  detalhe: string
   constructor(imagem: string, detalhe: string) {
     super(`A imagem do sandbox (${imagem}) não existe neste servidor e o Docker não conseguiu baixá-la. Isso é do ambiente, não do card. Conserto: sudo bash /opt/super-factory/deploy/construir-sandbox.sh (ou ajuste SUPER_FACTORY_SANDBOX_IMAGE, no .env, para uma imagem que exista, e recrie o container). (${detalhe})`)
     this.name = 'ErroDeImagemAusente'
     this.imagem = imagem
+    this.detalhe = detalhe
   }
 }
 

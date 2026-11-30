@@ -126,6 +126,7 @@ function pedido(cards: unknown[], extra: Record<string, unknown> = {}) {
   const r = await preValidarSandbox({ repositorio: 'acme/pedidos', branchBase: 'main', provedor: 'github' }, semImagem as never)
   assert.equal(r.resultado, 'BLOCKED', 'imagem ausente é erro do ambiente: bloqueia, não "não consegui conferir"')
   assert.match(r.motivos[0]!, /super-factory-sandbox:latest.*não existe neste servidor.*construir-sandbox\.sh.*docker image ls/)
+  assert.match(r.motivos[0]!, /Resposta do Docker: .*pull access denied/, 'o motivo traz o que o Docker respondeu')
 
   for (const mensagem of ['Error response from daemon: No such image: super-factory-sandbox:latest', 'manifest unknown: manifest unknown']) {
     const x = await preValidarSandbox({ repositorio: 'acme/pedidos', branchBase: 'main', provedor: 'github' }, { ...base, ferramentas: async () => { throw new Error(mensagem) } } as never)
@@ -142,6 +143,7 @@ function pedido(cards: unknown[], extra: Record<string, unknown> = {}) {
   assert.match(transformado.message, /construir-sandbox\.sh/)
   const viaProducao = await preValidarSandbox({ repositorio: 'acme/pedidos', branchBase: 'main', provedor: 'github' }, { ...base, imagem: longa, ferramentas: async () => { throw transformado } } as never)
   assert.equal(viaProducao.resultado, 'BLOCKED', 'o preflight recebe o erro como a produção o entrega')
+  assert.match(viaProducao.motivos[0]!, /Resposta do Docker: .*Failed to pull Docker image/, 'e a resposta do Docker também chega pela transformação de produção')
   const generico = erroAoIniciarSandbox(new Error('connect ENOENT /var/run/docker.sock'), longa, [])
   assert.ok(!(generico instanceof ErroDeImagemAusente))
   assert.match(generico.message, /O Docker não respondeu/)
