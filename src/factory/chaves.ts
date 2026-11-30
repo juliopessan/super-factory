@@ -29,6 +29,9 @@ export type Definicao = {
 
 export const MODELO_PADRAO_DO_CONSTRUTOR = 'anthropic/claude-sonnet-5-5'
 
+/** Outras variáveis que o provedor aceita para a mesma chave (o cartão aparece configurado com qualquer uma). */
+const APELIDOS: Record<string, string[]> = { GOOGLE_API_KEY: ['GOOGLE_GENERATIVE_AI_API_KEY'] }
+
 export const DEFINICOES: Definicao[] = [
   { nome: 'ANTHROPIC_API_KEY', rotulo: 'Anthropic (Claude)', grupo: 'modelo', secreto: true, ajuda: 'Libera os modelos Claude. O construtor usa Claude por padrão; com outro modelo no papel do construtor, esta chave passa a ser opcional.' },
   { nome: 'OPENAI_API_KEY', rotulo: 'OpenAI', grupo: 'modelo', secreto: true, ajuda: 'Opcional. Libera os modelos da OpenAI no chat do Studio.' },
@@ -202,7 +205,7 @@ export type ItemDeStatus = {
   docUrl: string | null
 }
 
-export type ItemDoCatalogo = { id: string; nome: string; variavel: string; exemplos: string[]; modelos: number; docUrl: string | null; ajuda: string; configurada: boolean }
+export type ItemDoCatalogo = { id: string; nome: string; variavel: string; exemplos: string[]; modelos: number; docUrl: string | null; ajuda: string; naLista: boolean }
 
 export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCatalogo[]; cofre: { chaveDe: Cofre['chaveDe']; corrompido: boolean } } {
   const cofre = lerCofre()
@@ -211,7 +214,8 @@ export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCata
   const doConstrutor = new Set(variaveisDoProvedor(provedorDoConstrutor()))
   const item = (def: Definicao): ItemDeStatus => {
     const salvo = cofre.conteudo[def.nome]
-    const doAmbiente = noAmbiente(def.nome)
+    // Apelidos aceitos pelo provedor (GOOGLE_GENERATIVE_AI_API_KEY vale como a do Google).
+    const doAmbiente = [def.nome, ...(APELIDOS[def.nome] ?? [])].map(noAmbiente).find(Boolean)
     const origem = salvo ? 'painel' : doAmbiente ? 'ambiente' : null
     const valorAtual = salvo?.valor ?? doAmbiente ?? null
     const exigida = def.grupo === 'modelo' ? doConstrutor.has(def.nome) : Boolean(def.autonomo)
@@ -237,10 +241,11 @@ export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCata
   const adicionados = catalogo.filter((p) => cofre.conteudo[p.variavel] || noAmbiente(p.variavel) || doConstrutor.has(p.variavel)).map((p) => definicao(p.variavel)!)
   const fixosDeModelo = DEFINICOES.filter((d) => d.grupo === 'modelo')
   const itens = [...fixosDeModelo, ...adicionados, ...DEFINICOES.filter((d) => d.grupo !== 'modelo')].map(item)
-  const configuradas = new Set(itens.filter((i) => i.configurada).map((i) => i.nome))
+  // Já tem cartão na tela (configurado ou faltando): fica fora da busca do "+", para não abrir um segundo formulário.
+  const naLista = new Set(itens.map((i) => i.nome))
   return {
     itens,
-    catalogo: catalogo.map((p) => ({ id: p.id, nome: p.nome, variavel: p.variavel, exemplos: p.exemplos, modelos: p.modelos, docUrl: p.docUrl, ajuda: definicao(p.variavel)!.ajuda, configurada: configuradas.has(p.variavel) })),
+    catalogo: catalogo.map((p) => ({ id: p.id, nome: p.nome, variavel: p.variavel, exemplos: p.exemplos, modelos: p.modelos, docUrl: p.docUrl, ajuda: definicao(p.variavel)!.ajuda, naLista: naLista.has(p.variavel) })),
     cofre: { chaveDe: cofre.chaveDe, corrompido: cofre.corrompido },
   }
 }

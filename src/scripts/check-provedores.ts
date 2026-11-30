@@ -10,7 +10,7 @@ const diretorio = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-check-provedores-'))
 process.env.SUPER_FACTORY_KEYS_PATH = path.join(diretorio, 'cofre', 'chaves.enc.json')
 process.env.FACTORY_STATE_PATH = path.join(diretorio, 'state.json')
 delete process.env.SUPER_FACTORY_MASTER_KEY
-for (const nome of ['ANTHROPIC_API_KEY', 'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'XAI_API_KEY', 'SUPER_FACTORY_BUILDER_MODEL', 'SUPER_FACTORY_MODEL', 'SUPER_FACTORY_REVIEWER_MODEL']) delete process.env[nome]
+for (const nome of ['ANTHROPIC_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY', 'DEEPSEEK_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY', 'XAI_API_KEY', 'SUPER_FACTORY_BUILDER_MODEL', 'SUPER_FACTORY_MODEL', 'SUPER_FACTORY_REVIEWER_MODEL']) delete process.env[nome]
 
 const pv = await import('../factory/provedores.ts')
 const chaves = await import('../factory/chaves.ts')
@@ -50,7 +50,7 @@ const { tratarChaves, paginaConfiguracoes } = await import('../super-factory/con
 const base = 'http://factory.test'
 const pedir = (corpo: unknown) =>
   new Request(`${base}/configuracoes/chaves`, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, host: 'factory.test', 'x-sf-csrf': '1' }, body: JSON.stringify(corpo) })
-type Estado = { itens: Array<{ nome: string; grupo: string; configurada: boolean; autonomo: boolean; adicionado: boolean; valor: string | null }>; catalogo: Array<{ variavel: string; configurada: boolean; ajuda: string }> }
+type Estado = { itens: Array<{ nome: string; grupo: string; configurada: boolean; autonomo: boolean; adicionado: boolean; valor: string | null }>; catalogo: Array<{ variavel: string; naLista: boolean; ajuda: string }> }
 const lerEstado = async () => (await (await tratarChaves(new Request(`${base}/configuracoes/chaves`))).json()) as Estado
 type Resposta = { salvo?: boolean; erro?: string; teste?: { ok: boolean; estado: string; mensagem: string } }
 const chamar = async (corpo: unknown, fetch?: typeof globalThis.fetch) => (await (await tratarChaves(pedir(corpo), fetch ? { fetch } : {})).json()) as Resposta
@@ -68,7 +68,7 @@ const CHAVE = 'sk-' + 'd'.repeat(40)
 {
   let e = await lerEstado()
   assert.equal(e.itens.some((i) => i.nome === 'DEEPSEEK_API_KEY'), false, 'antes de adicionar, o DeepSeek só está no catálogo')
-  assert.equal(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')?.configurada, false)
+  assert.equal(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')?.naLista, false)
   assert.match(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')!.ajuda, /deepseek\//)
   assert.equal(e.itens.find((i) => i.nome === 'ANTHROPIC_API_KEY')?.autonomo, true, 'com o construtor padrão, a Anthropic é a exigida')
 
@@ -90,7 +90,7 @@ const CHAVE = 'sk-' + 'd'.repeat(40)
   assert.equal(item.adicionado, true)
   assert.equal(item.valor, null, 'o segredo nunca volta para a tela')
   assert.equal(JSON.stringify(e).includes(CHAVE), false)
-  assert.equal(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')?.configurada, true)
+  assert.equal(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')?.naLista, true, 'com cartão na tela, sai da busca do +')
   // a ordem: fixos de modelo, adicionados, papéis, repositório
   const ordem = e.itens.map((i) => i.nome)
   assert.ok(ordem.indexOf('GOOGLE_API_KEY') < ordem.indexOf('DEEPSEEK_API_KEY') && ordem.indexOf('DEEPSEEK_API_KEY') < ordem.indexOf('SUPER_FACTORY_BUILDER_MODEL'))
@@ -155,6 +155,30 @@ const CHAVE = 'sk-' + 'd'.repeat(40)
   assert.equal(chaves.provedorDoConstrutor(), 'anthropic')
 }
 
+// ---------- provedor do construtor sem chave: cartão "faltando" e fora da busca do + ----------
+{
+  await chamar({ acao: 'remover', nome: 'DEEPSEEK_API_KEY' })
+  process.env.SUPER_FACTORY_BUILDER_MODEL = 'deepseek/deepseek-v4-pro'
+  const e = await lerEstado()
+  const cartao = e.itens.find((i) => i.nome === 'DEEPSEEK_API_KEY')
+  assert.equal(cartao?.configurada, false)
+  assert.equal(cartao?.autonomo, true, 'aparece como faltando')
+  assert.equal(e.catalogo.find((c) => c.variavel === 'DEEPSEEK_API_KEY')?.naLista, true, 'não aparece de novo no +')
+  delete process.env.SUPER_FACTORY_BUILDER_MODEL
+}
+
+// ---------- Google: o apelido GOOGLE_GENERATIVE_AI_API_KEY conta como configurado ----------
+{
+  process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'AIza' + 'g'.repeat(35)
+  process.env.SUPER_FACTORY_BUILDER_MODEL = 'google/gemini-2.5-flash'
+  const google = (await lerEstado()).itens.find((i) => i.nome === 'GOOGLE_API_KEY')
+  assert.equal(google?.configurada, true)
+  assert.equal(google?.autonomo, true, 'é a chave do construtor, e está configurada (não "faltando")')
+  assert.equal(JSON.stringify(await lerEstado()).includes('gggggggg'), false)
+  delete process.env.GOOGLE_GENERATIVE_AI_API_KEY
+  delete process.env.SUPER_FACTORY_BUILDER_MODEL
+}
+
 // ---------- o construtor lê o modelo a cada chamada ----------
 {
   const { modeloDoConstrutor } = await import('../super-factory/agents/construtor.ts')
@@ -170,6 +194,8 @@ const CHAVE = 'sk-' + 'd'.repeat(40)
   assert.match(html, /\+ Adicionar provedor/)
   assert.match(html, /Qual modelo cada papel usa/)
   assert.match(html, /rel = 'noopener noreferrer'/)
+  assert.match(html, /linhaDaLista.setAttribute\('role', 'listitem'\)/, 'o item de lista envolve o botão, que mantém o papel de botão')
+  assert.doesNotMatch(html, /b.setAttribute\('role', 'listitem'\)/)
 }
 
 fs.rmSync(diretorio, { recursive: true, force: true })

@@ -279,24 +279,29 @@ ${ESTILO_MCPS}
     var itens = criar('div', 'itens'); itens.setAttribute('role', 'list')
     painel.appendChild(busca); painel.appendChild(itens)
     caixa.appendChild(painel)
-    var livres = catalogo.filter(function (p) { return !p.configurada })
+    var livres = catalogo.filter(function (p) { return !p.naLista })
     function filtrar() {
       var q = busca.value.trim().toLowerCase()
       itens.textContent = ''
       var achados = livres.filter(function (p) { return !q || p.nome.toLowerCase().indexOf(q) >= 0 || p.id.indexOf(q) >= 0 }).slice(0, 40)
       if (!achados.length) { itens.appendChild(criar('p', 'ajuda', 'Nenhum provedor com esse nome no catálogo.')); return }
       achados.forEach(function (p) {
-        var b = criar('button', 'opcao'); b.type = 'button'; b.setAttribute('role', 'listitem')
+        var linhaDaLista = criar('div'); linhaDaLista.setAttribute('role', 'listitem')
+        var b = criar('button', 'opcao'); b.type = 'button'
+        linhaDaLista.appendChild(b)
         b.appendChild(criar('b', '', p.nome))
         b.appendChild(criar('span', '', ' ' + p.modelos + ' modelo' + (p.modelos === 1 ? '' : 's') + (p.exemplos[0] ? ' · ' + p.id + '/' + p.exemplos[0] : '')))
         b.addEventListener('click', function () {
+          // Se o cartão já existe (aberto antes), só leva até ele.
+          var existente = document.getElementById('campo-' + p.variavel)
+          if (existente) { painel.hidden = true; botao.setAttribute('aria-expanded', 'false'); existente.focus(); return }
           var novo = cartao({ nome: p.variavel, rotulo: p.nome, grupo: 'modelo', secreto: true, ajuda: p.ajuda, autonomo: false, configurada: false, origem: null, em: null, por: null, valor: null, adicionado: true, exemplo: null, docUrl: p.docUrl })
           caixa.parentNode.insertBefore(novo, caixa)
           painel.hidden = true; botao.setAttribute('aria-expanded', 'false')
           livres = livres.filter(function (x) { return x.variavel !== p.variavel })
           var campo = novo.querySelector('input'); if (campo) campo.focus()
         })
-        itens.appendChild(b)
+        itens.appendChild(linhaDaLista)
       })
     }
     botao.addEventListener('click', function () {
