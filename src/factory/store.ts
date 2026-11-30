@@ -3,6 +3,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import type { EstadoDoDisjuntor } from './disjuntor.ts'
+import type { PausaDoModelo } from './pausa-do-modelo.ts'
 import type { PedidoDeDecisao } from './decisoes.ts'
 import type { Licao } from './licoes.ts'
 import type { Card, Estado, Evento } from './schemas.ts'
@@ -20,6 +21,8 @@ export type FabricaEstado = {
   decisoes?: PedidoDeDecisao[]
   /** Disjuntor por repositório: falhas seguidas, último sucesso e circuito aberto. */
   disjuntor?: EstadoDoDisjuntor
+  /** Pausa automática por limite do provedor do modelo (termina sozinha na hora de retorno). */
+  pausaDoModelo?: PausaDoModelo | null
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -87,6 +90,7 @@ export function lerEstado(): FabricaEstado {
     licoes: bruto.licoes ?? [],
     decisoes: bruto.decisoes ?? [],
     disjuntor: bruto.disjuntor ?? { circuitos: {} },
+    pausaDoModelo: bruto.pausaDoModelo ?? null,
   }
 }
 

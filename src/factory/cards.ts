@@ -8,6 +8,7 @@ import { normalizarRepositorio } from './guards.ts'
 import { aplicarDecisoes, resultadoPorCriterio, type ResultadoDoCriterio } from './criterios.ts'
 import { decisoesDeCriterio } from './decisoes.ts'
 import { anotar } from './ledger.ts'
+import { cardLiberadoPelaPausa } from './pausa-do-modelo.ts'
 import { triarPedido } from './pipeline.ts'
 import type { Card, Estado, PedidoBruto } from './schemas.ts'
 import { atualizarEstado, lerEstado, type FabricaEstado } from './store.ts'
@@ -97,6 +98,11 @@ export type CardCompleto = {
   podeEditar: boolean
   podeIniciar: boolean
   porQueNaoIniciar: string | null
+}
+
+/** A execução mais recente do card (a do quadro, ou a primeira que o cita). */
+function runDoCardNoQuadro(estado: FabricaEstado, card: Card): Estado | null {
+  return estado.runs[noRun(card)] ?? Object.values(estado.runs).find((r) => r.card.id === card.id) ?? null
 }
 
 export function lerCardCompleto(cardId: string, estado: FabricaEstado = lerEstado()): CardCompleto | null {
@@ -262,7 +268,8 @@ export function planejarOndaDeCards(
     if (excluir.has(c.id)) { pulados.push({ id: c.id, motivo: 'excluído a pedido' }); continue }
     if (!doAlvo(c)) { pulados.push({ id: c.id, motivo: `é do repositório ${c.repositorio}, não de ${opcoes.repositorio!.trim()}` }); continue }
     if (c.coluna !== 'ready') { pulados.push({ id: c.id, motivo: `está em ${c.coluna}, não em ready` }); continue }
-    if (c.onda !== null && !opcoes.incluirReservados && !opcoes.escolher?.length) { pulados.push({ id: c.id, motivo: `já reservado pela onda ${c.onda}` }); continue }
+    // Reservado por uma onda, mas a execução parou pela pausa do modelo: volta a ser livre (e segue na visão da onda antiga).
+    if (c.onda !== null && !opcoes.incluirReservados && !opcoes.escolher?.length && !cardLiberadoPelaPausa(runDoCardNoQuadro(estado, c)?.motivo)) { pulados.push({ id: c.id, motivo: `já reservado pela onda ${c.onda}` }); continue }
     const ativa = duplicatasDe(estado.cards, c).find((d) => d.ativo)
     if (ativa) { pulados.push({ id: c.id, motivo: `é o mesmo trabalho de ${ativa.id} (${ativa.coluna})` }); continue }
     const repetido = escolhidos.find((e) => duplicatasDe([e], c).length > 0)

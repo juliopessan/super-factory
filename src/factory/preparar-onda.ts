@@ -3,6 +3,7 @@
 
 import { mensagemDoTeto, type Tetos } from './custo.ts'
 import { bloqueioDoDisjuntor } from './disjuntor.ts'
+import { bloqueioDaPausa } from './pausa-do-modelo.ts'
 import { duplicatasDe, issueDoCard, lerCardCompleto, repositorioComparavel } from './cards.ts'
 import { preValidarSandbox, type DepsDoPreflight } from './preflight.ts'
 import { atualizarEstado, lerEstado, type FabricaEstado } from './store.ts'
@@ -50,6 +51,9 @@ export async function prepararOnda(
   if (!entrada.cardIds?.length && !entrada.pedidos?.length) return falha('Informe cardIds (cards que já estão no quadro) ou pedidos completos.')
   // Teto do dia: se já passou, nenhuma execução nova começa (o ensaio não gasta modelo).
   if (!entrada.ensaio && deps.custo && deps.custo.tetos.dia > 0 && deps.custo.gastoDoDia() >= deps.custo.tetos.dia) return falha(`BLOCKED: ${mensagemDoTeto('dia', deps.custo.gastoDoDia(), deps.custo.tetos.dia)}`)
+  // Modelo em pausa por limite do provedor: nada começa até a hora de retorno (não gasta e não conta no disjuntor).
+  const pausa = entrada.ensaio ? null : bloqueioDaPausa(estado)
+  if (pausa) return falha(`BLOCKED: ${pausa}`)
   const ids = [...new Set(entrada.cardIds ?? [])]
   // Filtro de repositório: o quadro é um só, e a onda não deve levar trabalho de outro projeto por engano.
   const alvo = entrada.repositorio?.trim() ? repositorioComparavel(entrada.repositorio) : null

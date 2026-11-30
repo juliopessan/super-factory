@@ -10,6 +10,7 @@
 
 import { abrirPedidoDeDisjuntor, autorValido } from './decisoes.ts'
 import { normalizarRepositorio } from './guards.ts'
+import { PREFIXO_DA_PAUSA } from './pausa-do-modelo.ts'
 import { atualizarEstado, lerEstado, type FabricaEstado } from './store.ts'
 
 export type ConfigDoDisjuntor = { seguidas: number; hora: number }
@@ -61,7 +62,9 @@ const doEstado = (e: FabricaEstado, chave: string): Circuito => ({ ...novoCircui
 
 /** O motivo da parada foi o teto de tokens ou o próprio disjuntor? Então não é falha do repositório. */
 export function paradaNaoContaComoFalha(motivo: string | null | undefined): boolean {
-  return /^(Teto de tokens|Disjuntor)/i.test((motivo ?? '').trim())
+  const t = (motivo ?? '').trim()
+  // Teto de tokens, o próprio disjuntor e o limite do provedor do modelo não dizem nada sobre o repositório.
+  return /^(Teto de tokens|Disjuntor)/i.test(t) || t.startsWith(PREFIXO_DA_PAUSA)
 }
 
 /** Pura: decide se o circuito deve abrir, dado o contador de falhas seguidas e os desfechos recentes do repositório. */

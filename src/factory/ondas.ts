@@ -4,6 +4,7 @@
 import { aplicarDecisoes, contagemDosCriterios, resultadoPorCriterio, type ResultadoDoCriterio } from './criterios.ts'
 import { decisoesDeCriterio, listarPedidos } from './decisoes.ts'
 import { bloqueioDoDisjuntor, chaveDoRepositorio } from './disjuntor.ts'
+import { pausaAtiva } from './pausa-do-modelo.ts'
 import type { GithubDeps } from './github.ts'
 import { lerChecksGithub, type ResultadoDaLeitura, type ChecksLidos } from './github-leitura.ts'
 import type { Card, Estado } from './schemas.ts'
@@ -80,6 +81,8 @@ export function pendenciasDaOnda(cards: CardDaOnda[], quadro: Card[], estado: Fa
   const repos = new Set(daOnda.map((c) => chaveDoRepositorio(c.repositorio)))
   for (const p of listarPedidos({ estado: 'aberto' }, estado)) if ((p.cardId && cards.some((c) => c.id === p.cardId)) || (p.repositorio && repos.has(chaveDoRepositorio(p.repositorio)))) saida.push(`Responder o pedido ${p.id}: ${p.pergunta}`)
   for (const r of repos) if (bloqueioDoDisjuntor(r, estado)) saida.push(`Retomar o disjuntor de ${r} (retomarDisjuntor), depois de resolver a causa das paradas.`)
+  const pausa = pausaAtiva(estado)
+  if (pausa) saida.push(`O modelo está em pausa até ${pausa.ate.slice(0, 16).replace('T', ' ')} UTC (limite do provedor). Os cards voltam a rodar depois disso; se o limite já foi aumentado, libere com pausaDoModelo (liberar: true).`)
   return saida
 }
 

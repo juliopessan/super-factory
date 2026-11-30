@@ -37,6 +37,7 @@ import { gastoDoDia, lerTetos, resumoDeCusto } from '../../factory/custo.ts'
 import { abrirPedido, abrirPedidoDeCriterio, cancelarPedido, listarPedidos, resolverVencidos, responderPedido, resumoDosPedidos } from '../../factory/decisoes.ts'
 import { lerParteDoAnexo } from '../../factory/anexos.ts'
 import { CardDoPlanoSchema, validarPlano as validarPlanoDaDemanda } from '../../factory/plano.ts'
+import { bloqueioDaPausa, liberarPausaDoModelo as liberarPausa, pausaAtiva } from '../../factory/pausa-do-modelo.ts'
 import { chaveDoRepositorio, ensaiarDisjuntor, lerConfigDoDisjuntor, resumoDoDisjuntor, retomarDisjuntor as retomarDisjuntorDoRepositorio } from '../../factory/disjuntor.ts'
 import { anexarCI, listarOndas, visaoDaOnda } from '../../factory/ondas.ts'
 import { prepararOnda } from '../../factory/preparar-onda.ts'
@@ -325,6 +326,21 @@ export const retomarDisjuntor = createTool({
   execute: async ({ repositorio, autor }) => {
     const r = retomarDisjuntorDoRepositorio(repositorio, autor)
     return { ok: r.ok, resumo: r.nota }
+  },
+})
+
+export const pausaDoModelo = createTool({
+  id: 'pausa-do-modelo',
+  description: 'Mostra se a Factory está em pausa por limite do provedor do modelo (gasto, cota, saldo, ritmo ou sobrecarga) e até quando. A pausa nasce sozinha quando o modelo recusa por limite: o card volta para ready, o disjuntor não conta e nada novo começa até a hora de retorno; depois ela termina sozinha. Com liberar: true, encerra a pausa antes da hora, SÓ a pedido da pessoa (por exemplo, depois de ela aumentar o limite no console do provedor). Se o limite continuar, o próximo card pausa de novo, sem custo.',
+  inputSchema: z.object({ liberar: z.boolean().optional() }),
+  outputSchema: z.object({ ok: z.boolean(), pausa: z.any().nullable(), resumo: z.string() }),
+  execute: async ({ liberar }) => {
+    if (liberar) {
+      const r = liberarPausa()
+      return { ok: r.ok, pausa: null, resumo: r.nota }
+    }
+    const p = pausaAtiva()
+    return { ok: true, pausa: p, resumo: p ? (bloqueioDaPausa() ?? '') : 'O modelo não está em pausa: os cards podem iniciar.' }
   },
 })
 
