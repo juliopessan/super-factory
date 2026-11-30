@@ -2,6 +2,7 @@
 // A Factory clona o repositório num container, implementa, roda os testes do próprio
 // repositório e abre o PR. Merge e deploy continuam com uma pessoa.
 
+import { limiteDoProvedor, registrarLimiteDoModelo } from './pausa-do-modelo.ts'
 import { criarRascunhoAzure, type AzureDeps } from './azure.ts'
 import { criarRascunhoGithub, type GithubDeps } from './github.ts'
 import { comentarIssueGithub } from './github-escrita.ts'
@@ -497,6 +498,9 @@ export const FASES_AUTONOMO: FaseAutonomo[] = [
             }
           } catch (erro) {
             await manter()
+            // Limite do provedor na rodada opcional: a melhoria é descartada como sempre, mas a pausa vale para os próximos cards.
+            const limite = limiteDoProvedor(erro)
+            if (limite) registrarLimiteDoModelo(limite)
             estado = anotarAuto(estado, 'verification', `Melhoria não feita: o Improver falhou (${erro instanceof Error ? erro.message.slice(0, 120) : 'erro'}).`)
             break
           }
@@ -513,7 +517,11 @@ export const FASES_AUTONOMO: FaseAutonomo[] = [
                 estado = { ...estado, uso: { entrada: (estado.uso?.entrada ?? 0) + erro.uso.entrada, saida: (estado.uso?.saida ?? 0) + erro.uso.saida } }
                 deps.registrarGasto?.(`card:${estado.card.id}`, erro.uso.entrada + erro.uso.saida)
                 motivoDeNao = erro.message
-              } else motivoDeNao = `o Worker falhou (${erro instanceof Error ? erro.message.slice(0, 120) : 'erro'})`
+              } else {
+                const limite = limiteDoProvedor(erro)
+                if (limite) registrarLimiteDoModelo(limite)
+                motivoDeNao = `o Worker falhou (${erro instanceof Error ? erro.message.slice(0, 120) : 'erro'})`
+              }
             }
           }
           if (!refeito) {

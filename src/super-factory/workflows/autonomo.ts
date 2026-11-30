@@ -102,7 +102,7 @@ function passo(fase: FaseAutonomo, ultima: boolean) {
       } catch (erro) {
         // Limite do provedor do modelo (gasto, cota, ritmo, sobrecarga): pausa a Factory e devolve o card para ready.
         // Só o erro lançado conta, nunca a saída dos testes do repositório (um teste de rate limit não pausa nada).
-        saida = { ...contexto, estado: pararPorErro(contexto.estado, erro instanceof Error ? erro.message : `A fase ${fase.titulo} falhou.`, ensaio) }
+        saida = { ...contexto, estado: pararPorErro(contexto.estado, erro instanceof Error || typeof erro === 'string' ? erro : new Error(`A fase ${fase.titulo} falhou.`), ensaio) }
       }
       if (ensaio && ultima && !saida.estado.parado) saida = { ...saida, estado: marcarEnsaio(saida.estado) }
       // Disjuntor: uma execução que parou depois da triagem é falha do repositório (ensaio não conta; teto, disjuntor e limite do modelo também não).
@@ -148,7 +148,8 @@ const preparar = createStep({
     // Modelo em pausa por limite do provedor: o card fica em ready e nada começa (não gasta e não conta como falha).
     const pausa = ensaio ? null : bloqueioDaPausa()
     if (pausa) {
-      const estado = persistir(paraReady(parar(contexto.estado, pausa)))
+      // Pedido que a triagem já bloqueou continua bloqueado; os demais ficam em ready para depois da pausa.
+      const estado = persistir(contexto.estado.parado ? contexto.estado : paraReady(parar(contexto.estado, pausa)))
       throw new Error(`Parou em Receber o pedido: ${estado.motivo}`)
     }
     const temModelo = ensaio || process.env.ANTHROPIC_API_KEY || process.env.SUPER_FACTORY_BUILDER_MODEL

@@ -15,7 +15,7 @@ for (const nome of ['SUPER_FACTORY_DISJUNTOR_SEGUIDAS', 'SUPER_FACTORY_DISJUNTOR
 const d = await import('../factory/decisoes.ts')
 const dj = await import('../factory/disjuntor.ts')
 const cr = await import('../factory/criterios.ts')
-const { lerCardCompleto, editarCard } = await import('../factory/cards.ts')
+const { lerCardCompleto, editarCard, planejarOndaDeCards } = await import('../factory/cards.ts')
 const { visaoDaOnda } = await import('../factory/ondas.ts')
 const { prepararOnda } = await import('../factory/preparar-onda.ts')
 const { lerEstado, atualizarEstado } = await import('../factory/store.ts')
@@ -348,14 +348,33 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
 {
   const ANTHROPIC = 'You have reached your specified API usage limits. You will regain access on 2026-12-01 at 00:00 UTC.'
   const agora = new Date('2026-11-30T10:40:00Z')
-  // Reconhece as respostas dos provedores, nunca um número solto.
-  for (const m of [ANTHROPIC, 'Your credit balance is too low to access the Anthropic API.', 'Error: insufficient_quota', 'Insufficient Balance', 'rate_limit_error: Number of request tokens has exceeded your per-minute rate limit', 'Overloaded', '429 Too Many Requests', 'Failed after 3 attempts. Last error: overloaded_error']) assert.ok(pz.ehLimiteDoModelo(m), m)
-  for (const m of ['Os testes falharam: expected 429, got 200', 'A instalação falhou: npm ERR! code E404', 'git push rejected']) assert.equal(pz.ehLimiteDoModelo(m), false, m)
+  // Sem estrutura de erro de API, só frases que existem apenas em resposta de provedor de modelo.
+  for (const m of [ANTHROPIC, 'Your credit balance is too low to access the Anthropic API.', 'Error: insufficient_quota', 'rate_limit_error: Number of request tokens has exceeded your per-minute rate limit', 'Failed after 3 attempts. Last error: overloaded_error']) {
+    assert.ok(pz.ehLimiteDoModelo(m), m)
+    assert.ok(pz.limiteDoProvedor(new Error(m)), m)
+  }
+  // Texto genérico num erro comum NÃO pausa: variável de billing ausente, saída de testes, rede.
+  for (const m of ['A variável BILLING_MODE não está definida no sandbox.', 'Os testes falharam: expected 429, got 200', 'test_rate_limit: Too Many Requests esperado', 'Overloaded', 'A instalação falhou: npm ERR! code E404', 'git push rejected']) {
+    assert.equal(pz.ehLimiteDoModelo(m), false, m)
+    assert.equal(pz.limiteDoProvedor(new Error(m)), null, m)
+  }
+  // Erro estruturado da chamada à API (AI SDK): status de limite ou frase de limite, também dentro de cause/lastError/errors.
+  const apiErro = (statusCode: number, message: string, extra: Record<string, unknown> = {}) => Object.assign(new Error(message), { name: 'AI_APICallError', statusCode, ...extra })
+  assert.ok(pz.limiteDoProvedor(apiErro(429, 'Too Many Requests')))
+  assert.ok(pz.limiteDoProvedor(Object.assign(new Error('Failed after 3 attempts.'), { name: 'AI_RetryError', lastError: apiErro(529, 'Overloaded') })))
+  assert.ok(pz.limiteDoProvedor(new Error('Erro do agente', { cause: apiErro(402, 'Payment Required', { responseBody: '{"error":{"message":"Insufficient Balance"}}' }) })))
+  assert.ok(pz.limiteDoProvedor(Object.assign(new Error('Failed'), { name: 'AI_RetryError', errors: [apiErro(500, 'x'), apiErro(400, 'Your billing hard limit was reached')] })))
+  assert.equal(pz.limiteDoProvedor(apiErro(400, 'Invalid model: deepseek-v9')), null, 'erro de API que não é limite')
+  assert.equal(pz.limiteDoProvedor(apiErro(500, 'Internal server error')), null)
   // Hora de retorno: Anthropic, ISO, retry-after; sem hora, espera padrão pela origem.
   assert.equal(pz.horaDeRetorno(ANTHROPIC, agora)!.toISOString(), '2026-12-01T00:00:00.000Z')
   assert.equal(pz.horaDeRetorno('quota resets at 2026-11-30T12:00:00Z', agora)!.toISOString(), '2026-11-30T12:00:00.000Z')
   assert.equal(pz.horaDeRetorno('rate limit, retry after 30 seconds', agora)!.getTime(), agora.getTime() + 30_000)
   assert.equal(pz.horaDeRetorno('Please try again in 2m', agora)!.getTime(), agora.getTime() + 120_000)
+  assert.equal(pz.horaDeRetorno('Please try again in 1m30s.', agora)!.getTime(), agora.getTime() + 90_000, 'soma os componentes')
+  assert.equal(pz.horaDeRetorno('try again in 1h 5m 10s', agora)!.getTime(), agora.getTime() + 3_910_000)
+  assert.equal(pz.horaDeRetorno('Please try again in 450ms', agora)!.getTime(), agora.getTime() + 1000, 'no mínimo um segundo')
+  assert.equal(pz.horaDeRetorno('Retry-After: 45', agora)!.getTime(), agora.getTime() + 45_000)
   assert.equal(pz.horaDeRetorno('regain access on 2026-11-01 at 00:00 UTC', agora), null, 'data no passado não vale')
   assert.equal(pz.horaDeRetorno('Overloaded', agora), null)
 
@@ -372,9 +391,13 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
   assert.equal(lerEstado().pausaDoModelo!.ate, '2026-12-01T00:00:00.000Z')
   assert.equal(lerEstado().pausaDoModelo!.origem, 'gasto')
 
-  // Erro comum continua blocked; ensaio nunca pausa.
-  assert.equal(pz.pararPorErro(est, 'O Docker não respondeu.', false, agora).card.coluna, 'blocked')
+  // Erro comum continua blocked; ensaio nunca pausa; card que a triagem já bloqueou não volta para ready.
+  assert.equal(pz.pararPorErro(est, new Error('O Docker não respondeu.'), false, agora).card.coluna, 'blocked')
+  assert.equal(pz.pararPorErro(est, new Error('A variável BILLING_MODE não está definida.'), false, agora).card.coluna, 'blocked')
   assert.equal(pz.pararPorErro(est, ANTHROPIC, true, agora).card.coluna, 'blocked')
+  const recusado = contextoInicial({ titulo: 'Melhorar', descricao: 'Funciona bem.', criterios: 'Funciona bem', provedor: 'github', repositorio: R, branchBase: 'main' }).estado
+  assert.equal(recusado.parado, true, 'a triagem recusa o pedido vago')
+  assert.equal(pz.pararPorErro(recusado, ANTHROPIC, false, agora).card.coluna, recusado.card.coluna, 'card recusado pela triagem continua como estava')
 
   // A pausa nunca encurta: um rate limit curto depois do limite de gasto mantém a hora mais distante.
   pz.registrarLimiteDoModelo('rate_limit_error, retry after 10 seconds', agora)
@@ -390,9 +413,18 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
   assert.match(bloqueada.nota, /^BLOCKED: Limite do provedor do modelo: em pausa até/)
   assert.equal((await prepararOnda({ pedidos: [pedido], ensaio: true }, {})).ok, true, 'o ensaio não usa modelo e não pausa')
 
-  // Termina sozinha na hora de retorno.
-  assert.equal(pz.pausaAtiva(lerEstado(), new Date('2026-12-01T00:00:01Z')), null)
-  assert.equal(pz.bloqueioDaPausa(lerEstado(), new Date('2026-12-01T00:00:01Z')), null)
+  // Termina sozinha na hora de retorno (a hora efetivamente gravada).
+  const fim = new Date(Date.parse(lerEstado().pausaDoModelo!.ate) + 1000)
+  assert.ok(pz.pausaAtiva(lerEstado(), new Date(fim.getTime() - 2000)))
+  assert.equal(pz.pausaAtiva(lerEstado(), fim), null)
+  assert.equal(pz.bloqueioDaPausa(lerEstado(), fim), null)
+
+  // Card reservado por uma onda e parado pela pausa: o planejamento o trata como livre de novo.
+  const cid = parado.card.id
+  atualizarEstado((e) => ({ ...e, cards: [...e.cards.filter((c) => c.id !== cid), { ...parado.card, onda: 77 }], runs: { ...e.runs, [parado.runId]: { ...parado, card: { ...parado.card, onda: 77 } } } }))
+  assert.equal(pz.cardLiberadoPelaPausa(parado.motivo), true)
+  const plano = planejarOndaDeCards({ repositorio: R, limite: 5 }, lerEstado())
+  assert.ok(plano.cardIds.includes(cid), `o card parado pela pausa volta ao planejamento: ${JSON.stringify(plano.pulados)}`)
 
   // Sem hora na mensagem: espera padrão pela origem.
   atualizarEstado((e) => ({ ...e, pausaDoModelo: null }))
