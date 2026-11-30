@@ -1789,7 +1789,7 @@ assert.match(chamadasDoAgente, /criarIssueGithub|criar-issue-github/, 'o agente 
   assert.equal(chaves.segredosDoMcp('eco-de-teste').TOKEN_FALSO, 'abc123456')
   assert.equal(fs.readFileSync(chaves.caminhoDoCofre(), 'utf8').includes('abc123456'), false, 'em disco só criptografado')
   assert.equal(Object.values(process.env).includes('abc123456'), false, 'não vai para o process.env')
-  assert.equal(chaves.estadoDasChaves().itens.length, 7, 'a lista de chaves não mostra segredo de MCP')
+  assert.equal(chaves.estadoDasChaves().itens.length, chaves.DEFINICOES.length, 'a lista de chaves não mostra segredo de MCP')
   assert.equal(JSON.stringify(chaves.estadoDasChaves()).includes('abc123456'), false)
   assert.deepEqual(chaves.nomesDeSegredosDoMcp('eco-de-teste'), ['TOKEN_FALSO'])
   assert.throws(() => chaves.salvarSegredosDoMcp('eco-de-teste', { TOKEN_FALSO: 'linha1\nlinha2' }, 'ana'))

@@ -96,6 +96,16 @@ export function paginaConfiguracoes(opcoes: { embed: boolean; secao?: boolean; t
   .msg.ok { color: var(--ok); } .msg.erro { color: var(--erro); } .msg.neutra { color: var(--muted); }
   .rodape { margin-top: 28px; display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 13px; }
   a { color: var(--text); }
+  .adicionar { margin-top: 10px; }
+  button.mais { width: 100%; border-style: dashed; color: var(--muted); }
+  button.mais:hover, button.mais[aria-expanded="true"] { color: var(--text); border-color: var(--text); }
+  .catalogo { margin-top: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); }
+  .catalogo input { width: 100%; box-sizing: border-box; }
+  .catalogo .itens { margin-top: 8px; max-height: 320px; overflow-y: auto; display: grid; gap: 4px; }
+  button.opcao { text-align: left; border-radius: 12px; border-color: transparent; padding: 8px 10px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  button.opcao:hover { border-color: var(--line-2); background: var(--card-2); }
+  button.opcao b { font-weight: 500; }
+  button.opcao span { color: var(--muted); font: 12px "Geist Mono", monospace; overflow-wrap: anywhere; }
   /* Seção dentro do Settings do Studio: só a lista de chaves, sem título, abas nem rodapé, sobre o fundo da página. */
   html[data-secao] body { background: transparent; }
   html[data-secao] main { max-width: none; padding: 0 0 4px; }
@@ -180,7 +190,12 @@ ${ESTILO_MCPS}
     topo.appendChild(criar('b', '', item.rotulo))
     topo.appendChild(chip(item))
     f.appendChild(topo)
-    f.appendChild(criar('p', 'ajuda', item.ajuda))
+    var ajuda = criar('p', 'ajuda', item.ajuda)
+    if (item.docUrl && item.docUrl.indexOf('https://') === 0) {
+      var doc = criar('a', '', 'ver os modelos'); doc.href = item.docUrl; doc.target = '_blank'; doc.rel = 'noopener noreferrer'
+      ajuda.appendChild(document.createTextNode(' ')); ajuda.appendChild(doc)
+    }
+    f.appendChild(ajuda)
     var linha = criar('div', 'linha')
     var entrada = criar('input')
     entrada.id = 'campo-' + item.nome
@@ -189,14 +204,14 @@ ${ESTILO_MCPS}
     entrada.spellcheck = false
     entrada.setAttribute('data-1p-ignore', '')
     entrada.setAttribute('aria-label', item.rotulo)
-    entrada.placeholder = item.secreto ? (item.configurada ? '•••••••• (cole outro valor para trocar)' : 'Cole a chave aqui') : 'nome da organização'
+    entrada.placeholder = item.secreto ? (item.configurada ? '•••••••• (cole outro valor para trocar)' : 'Cole a chave aqui') : (item.exemplo || 'nome da organização')
     if (!item.secreto && item.valor) entrada.value = item.valor
     linha.appendChild(entrada)
     var testar = criar('button', '', 'Testar'); testar.type = 'button'
     var salvar = criar('button', 'primario', 'Salvar'); salvar.type = 'submit'
     linha.appendChild(testar); linha.appendChild(salvar)
     var remover = null
-    if (item.origem === 'painel') { remover = criar('button', '', 'Remover'); remover.type = 'button'; linha.appendChild(remover) }
+    if (item.origem === 'painel') { remover = criar('button', '', item.grupo === 'papel' ? 'Voltar ao padrão' : 'Remover'); remover.type = 'button'; linha.appendChild(remover) }
     f.appendChild(linha)
     var msg = criar('div', 'msg'); msg.setAttribute('role', 'status')
     f.appendChild(msg)
@@ -245,11 +260,53 @@ ${ESTILO_MCPS}
     if (estado.cofre.corrompido) avisos.appendChild(criar('div', 'aviso erro', 'O arquivo de chaves não abriu com a chave mestra atual. Nada será gravado até isso ser resolvido, para não perder o que existe.'))
     else if (estado.cofre.chaveDe === 'arquivo') avisos.appendChild(criar('div', 'aviso', 'A chave mestra está no mesmo disco do cofre. Em produção, defina SUPER_FACTORY_MASTER_KEY no .env.'))
     lista.textContent = ''
-    var grupos = [['modelo', 'Modelos'], ['repositorio', 'Repositórios']]
+    var grupos = [['modelo', 'Provedores de modelo'], ['papel', 'Qual modelo cada papel usa'], ['repositorio', 'Repositórios']]
     grupos.forEach(function (g) {
       lista.appendChild(criar('h2', '', g[1]))
       estado.itens.filter(function (i) { return i.grupo === g[0] }).forEach(function (item) { lista.appendChild(cartao(item)) })
+      if (g[0] === 'modelo') lista.appendChild(adicionar(estado.catalogo || []))
     })
+  }
+
+  // Botão "+": escolhe um provedor do catálogo (DeepSeek, OpenRouter, Groq…) e abre o cartão da chave dele.
+  function adicionar(catalogo) {
+    var caixa = criar('div', 'adicionar')
+    var botao = criar('button', 'mais', '+ Adicionar provedor'); botao.type = 'button'
+    botao.setAttribute('aria-expanded', 'false')
+    caixa.appendChild(botao)
+    var painel = criar('div', 'catalogo'); painel.hidden = true
+    var busca = criar('input'); busca.type = 'search'; busca.placeholder = 'Buscar: deepseek, openrouter, groq, mistral…'; busca.setAttribute('aria-label', 'Buscar provedor')
+    var itens = criar('div', 'itens'); itens.setAttribute('role', 'list')
+    painel.appendChild(busca); painel.appendChild(itens)
+    caixa.appendChild(painel)
+    var livres = catalogo.filter(function (p) { return !p.configurada })
+    function filtrar() {
+      var q = busca.value.trim().toLowerCase()
+      itens.textContent = ''
+      var achados = livres.filter(function (p) { return !q || p.nome.toLowerCase().indexOf(q) >= 0 || p.id.indexOf(q) >= 0 }).slice(0, 40)
+      if (!achados.length) { itens.appendChild(criar('p', 'ajuda', 'Nenhum provedor com esse nome no catálogo.')); return }
+      achados.forEach(function (p) {
+        var b = criar('button', 'opcao'); b.type = 'button'; b.setAttribute('role', 'listitem')
+        b.appendChild(criar('b', '', p.nome))
+        b.appendChild(criar('span', '', ' ' + p.modelos + ' modelo' + (p.modelos === 1 ? '' : 's') + (p.exemplos[0] ? ' · ' + p.id + '/' + p.exemplos[0] : '')))
+        b.addEventListener('click', function () {
+          var novo = cartao({ nome: p.variavel, rotulo: p.nome, grupo: 'modelo', secreto: true, ajuda: p.ajuda, autonomo: false, configurada: false, origem: null, em: null, por: null, valor: null, adicionado: true, exemplo: null, docUrl: p.docUrl })
+          caixa.parentNode.insertBefore(novo, caixa)
+          painel.hidden = true; botao.setAttribute('aria-expanded', 'false')
+          livres = livres.filter(function (x) { return x.variavel !== p.variavel })
+          var campo = novo.querySelector('input'); if (campo) campo.focus()
+        })
+        itens.appendChild(b)
+      })
+    }
+    botao.addEventListener('click', function () {
+      painel.hidden = !painel.hidden
+      botao.setAttribute('aria-expanded', String(!painel.hidden))
+      if (!painel.hidden) { busca.value = ''; filtrar(); busca.focus() }
+    })
+    busca.addEventListener('input', filtrar)
+    busca.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); painel.hidden = true; botao.setAttribute('aria-expanded', 'false'); botao.focus() } })
+    return caixa
   }
 
   carregar().catch(function () { lista.textContent = ''; lista.appendChild(criar('div', 'aviso erro', 'Não consegui carregar as chaves.')) })

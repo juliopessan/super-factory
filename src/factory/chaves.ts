@@ -11,20 +11,31 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { segmento } from './guards.ts'
+import { catalogoDeProvedores, lerModelo, modeloNoCatalogo, provedorExiste, provedorPorVariavel, variaveisDoProvedor } from './provedores.ts'
 
 export type Definicao = {
   nome: string
   rotulo: string
-  grupo: 'modelo' | 'repositorio'
+  grupo: 'modelo' | 'papel' | 'repositorio'
   secreto: boolean
   ajuda: string
   autonomo?: boolean
+  /** Veio do catálogo de provedores pelo botão "+" (não é um cartão fixo). */
+  adicionado?: boolean
+  /** Exemplo para o campo vazio (só para valores que não são segredo). */
+  exemplo?: string
+  docUrl?: string | null
 }
 
+export const MODELO_PADRAO_DO_CONSTRUTOR = 'anthropic/claude-sonnet-5-5'
+
 export const DEFINICOES: Definicao[] = [
-  { nome: 'ANTHROPIC_API_KEY', rotulo: 'Anthropic (Claude)', grupo: 'modelo', secreto: true, autonomo: true, ajuda: 'Obrigatória no modo autônomo: é o agente construtor que escreve o código.' },
+  { nome: 'ANTHROPIC_API_KEY', rotulo: 'Anthropic (Claude)', grupo: 'modelo', secreto: true, ajuda: 'Libera os modelos Claude. O construtor usa Claude por padrão; com outro modelo no papel do construtor, esta chave passa a ser opcional.' },
   { nome: 'OPENAI_API_KEY', rotulo: 'OpenAI', grupo: 'modelo', secreto: true, ajuda: 'Opcional. Libera os modelos da OpenAI no chat do Studio.' },
   { nome: 'GOOGLE_API_KEY', rotulo: 'Google (Gemini)', grupo: 'modelo', secreto: true, ajuda: 'Opcional. Libera os modelos do Gemini no chat do Studio.' },
+  { nome: 'SUPER_FACTORY_BUILDER_MODEL', rotulo: 'Construtor (escreve o código dos cards)', grupo: 'papel', secreto: false, exemplo: MODELO_PADRAO_DO_CONSTRUTOR, ajuda: `Formato provedor/modelo, por exemplo deepseek/deepseek-v4-pro ou openrouter/qwen/qwen3-coder. Vazio: ${MODELO_PADRAO_DO_CONSTRUTOR}. A chave do provedor precisa estar salva acima. Vale no próximo card.` },
+  { nome: 'SUPER_FACTORY_MODEL', rotulo: 'Chat (Chief e agentes)', grupo: 'papel', secreto: false, exemplo: 'anthropic/claude-sonnet-5-5', ajuda: 'Formato provedor/modelo. Vazio: o primeiro provedor com chave entre OpenAI, Anthropic e Google. Vale na próxima mensagem.' },
+  { nome: 'SUPER_FACTORY_REVIEWER_MODEL', rotulo: 'Revisor e Improver', grupo: 'papel', secreto: false, exemplo: 'anthropic/claude-opus-5-5', ajuda: 'Formato provedor/modelo, ou "mesmo" para usar o do chat. Vazio: claude-opus-5-5 com a chave da Anthropic, senão o do chat. Um juiz de outro modelo tende a concordar menos com o construtor.' },
   { nome: 'GITHUB_TOKEN', rotulo: 'GitHub: token', grupo: 'repositorio', secreto: true, autonomo: true, ajuda: 'Token fine-grained só nos repositórios da Factory: Contents, Pull requests e Issues com Read and write.' },
   { nome: 'GITHUB_PROJECT_TOKEN', rotulo: 'GitHub: token do Project', grupo: 'repositorio', secreto: true, ajuda: 'Opcional. Para ler e organizar o GitHub Project. Project de usuário exige token clássico com os escopos repo e project; sem esta chave, vale o token do GitHub acima.' },
   { nome: 'AZURE_DEVOPS_ORG', rotulo: 'Azure DevOps: organização', grupo: 'repositorio', secreto: false, autonomo: true, ajuda: 'Só o nome da organização, o trecho depois de dev.azure.com/.' },
@@ -32,7 +43,18 @@ export const DEFINICOES: Definicao[] = [
 ]
 
 export function definicao(nome: string): Definicao | undefined {
-  return DEFINICOES.find((item) => item.nome === nome)
+  const fixa = DEFINICOES.find((item) => item.nome === nome)
+  if (fixa) return fixa
+  // Botão "+": só a variável de chave de um provedor do catálogo (lista fechada, vinda do Mastra).
+  const p = provedorPorVariavel(nome)
+  if (!p) return undefined
+  const exemplo = p.exemplos[0] ? `, por exemplo ${p.id}/${p.exemplos[0]}` : ''
+  return { nome: p.variavel, rotulo: p.nome, grupo: 'modelo', secreto: true, adicionado: true, docUrl: p.docUrl, ajuda: `Use os modelos como ${p.id}/<modelo>${exemplo} (${p.modelos} no catálogo), no chat do Studio ou nos papéis abaixo.` }
+}
+
+/** Provedor do modelo do construtor (o que o modo autônomo exige ter chave). */
+export function provedorDoConstrutor(ambiente: NodeJS.ProcessEnv = process.env): string {
+  return lerModelo(ambiente.SUPER_FACTORY_BUILDER_MODEL?.trim() || MODELO_PADRAO_DO_CONSTRUTOR)?.provedor ?? 'anthropic'
 }
 
 // ---------- cofre criptografado ----------
@@ -138,16 +160,18 @@ const originais = new Map<string, string | undefined>()
 
 /** Põe os valores do cofre em process.env e devolve ao original o que saiu do cofre. */
 export function aplicarNoAmbiente(conteudo: Conteudo): void {
-  for (const def of DEFINICOES) {
-    const item = conteudo[def.nome]
+  // Os fixos, os do catálogo que estão no cofre e os que saíram dele (para devolver o valor original).
+  const nomes = new Set([...DEFINICOES.map((d) => d.nome), ...Object.keys(conteudo).filter((n) => definicao(n)), ...originais.keys()])
+  for (const nome of nomes) {
+    const item = conteudo[nome]
     if (item) {
-      if (!originais.has(def.nome)) originais.set(def.nome, process.env[def.nome])
-      process.env[def.nome] = item.valor
-    } else if (originais.has(def.nome)) {
-      const antes = originais.get(def.nome)
-      if (antes === undefined) delete process.env[def.nome]
-      else process.env[def.nome] = antes
-      originais.delete(def.nome)
+      if (!originais.has(nome)) originais.set(nome, process.env[nome])
+      process.env[nome] = item.valor
+    } else if (originais.has(nome)) {
+      const antes = originais.get(nome)
+      if (antes === undefined) delete process.env[nome]
+      else process.env[nome] = antes
+      originais.delete(nome)
     }
   }
 }
@@ -173,30 +197,52 @@ export type ItemDeStatus = {
   em: string | null
   por: string | null
   valor: string | null
+  adicionado: boolean
+  exemplo: string | null
+  docUrl: string | null
 }
 
-export function estadoDasChaves(): { itens: ItemDeStatus[]; cofre: { chaveDe: Cofre['chaveDe']; corrompido: boolean } } {
+export type ItemDoCatalogo = { id: string; nome: string; variavel: string; exemplos: string[]; modelos: number; docUrl: string | null; ajuda: string; configurada: boolean }
+
+export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCatalogo[]; cofre: { chaveDe: Cofre['chaveDe']; corrompido: boolean } } {
   const cofre = lerCofre()
-  const itens = DEFINICOES.map((def): ItemDeStatus => {
+  const noAmbiente = (nome: string) => (originais.has(nome) ? originais.get(nome) : process.env[nome])?.trim()
+  // A chave que o construtor exige é a do provedor do modelo dele (Anthropic por padrão).
+  const doConstrutor = new Set(variaveisDoProvedor(provedorDoConstrutor()))
+  const item = (def: Definicao): ItemDeStatus => {
     const salvo = cofre.conteudo[def.nome]
-    const noAmbiente = (originais.has(def.nome) ? originais.get(def.nome) : process.env[def.nome])?.trim()
-    const origem = salvo ? 'painel' : noAmbiente ? 'ambiente' : null
-    const valorAtual = salvo?.valor ?? noAmbiente ?? null
+    const doAmbiente = noAmbiente(def.nome)
+    const origem = salvo ? 'painel' : doAmbiente ? 'ambiente' : null
+    const valorAtual = salvo?.valor ?? doAmbiente ?? null
+    const exigida = def.grupo === 'modelo' ? doConstrutor.has(def.nome) : Boolean(def.autonomo)
     return {
       nome: def.nome,
       rotulo: def.rotulo,
       grupo: def.grupo,
       secreto: def.secreto,
-      ajuda: def.ajuda,
-      autonomo: Boolean(def.autonomo),
+      ajuda: exigida && def.grupo === 'modelo' ? `Obrigatória no modo autônomo: é o provedor do construtor. ${def.ajuda}` : def.ajuda,
+      autonomo: exigida,
       configurada: origem !== null,
       origem,
       em: salvo?.em ?? null,
       por: salvo?.por ?? null,
       valor: def.secreto ? null : valorAtual,
+      adicionado: Boolean(def.adicionado),
+      exemplo: def.exemplo ?? null,
+      docUrl: def.docUrl ?? null,
     }
-  })
-  return { itens, cofre: { chaveDe: cofre.chaveDe, corrompido: cofre.corrompido } }
+  }
+  const catalogo = catalogoDeProvedores()
+  // Adicionados: os do catálogo com chave no cofre ou no .env, mais o do construtor (para aparecer como faltando).
+  const adicionados = catalogo.filter((p) => cofre.conteudo[p.variavel] || noAmbiente(p.variavel) || doConstrutor.has(p.variavel)).map((p) => definicao(p.variavel)!)
+  const fixosDeModelo = DEFINICOES.filter((d) => d.grupo === 'modelo')
+  const itens = [...fixosDeModelo, ...adicionados, ...DEFINICOES.filter((d) => d.grupo !== 'modelo')].map(item)
+  const configuradas = new Set(itens.filter((i) => i.configurada).map((i) => i.nome))
+  return {
+    itens,
+    catalogo: catalogo.map((p) => ({ id: p.id, nome: p.nome, variavel: p.variavel, exemplos: p.exemplos, modelos: p.modelos, docUrl: p.docUrl, ajuda: definicao(p.variavel)!.ajuda, configurada: configuradas.has(p.variavel) })),
+    cofre: { chaveDe: cofre.chaveDe, corrompido: cofre.corrompido },
+  }
 }
 
 // ---------- validação ----------
@@ -212,6 +258,13 @@ export function validarValor(nome: string, valor: unknown): string {
     } catch {
       throw new Error('A organização usa só letras, números, ponto, hífen e sublinhado.')
     }
+  }
+  if (def.grupo === 'papel') {
+    if (def.nome === 'SUPER_FACTORY_REVIEWER_MODEL' && limpo.toLowerCase() === 'mesmo') return 'mesmo'
+    const partes = lerModelo(limpo)
+    if (!partes) throw new Error('Escreva o modelo como provedor/modelo, por exemplo deepseek/deepseek-v4-pro.')
+    if (!provedorExiste(partes.provedor)) throw new Error(`O provedor "${partes.provedor}" não existe no catálogo de modelos. Confira o nome antes da barra.`)
+    return limpo
   }
   if (limpo.length < 8 || limpo.length > 500) throw new Error('O valor parece curto ou longo demais para uma chave.')
   if (!/^[\x21-\x7E]+$/.test(limpo)) throw new Error('A chave não pode ter espaços, quebras de linha ou caracteres especiais. Copie de novo, sem sobras.')
@@ -293,9 +346,36 @@ export async function testarChave(
       const basico = Buffer.from(`:${valor}`).toString('base64')
       return julgar(await pedir(`https://dev.azure.com/${alvo}/_apis/projects?$top=1&api-version=7.1`, { Authorization: `Basic ${basico}`, Accept: 'application/json' }, 'o Azure DevOps'), () => `O Azure DevOps reconheceu o PAT na organização ${alvo}.`)
     }
-    default:
-      return { ok: false, estado: 'invalida', mensagem: 'Esta chave não existe no painel.' }
+    case 'SUPER_FACTORY_BUILDER_MODEL':
+    case 'SUPER_FACTORY_MODEL':
+    case 'SUPER_FACTORY_REVIEWER_MODEL':
+      return conferirModelo(valor)
+    default: {
+      const p = provedorPorVariavel(nome)
+      if (!p) return { ok: false, estado: 'invalida', mensagem: 'Esta chave não existe no painel.' }
+      // OpenRouter lista modelos sem chave: o teste certo é o endpoint da própria chave.
+      if (p.id === 'openrouter') return julgar(await pedir('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${valor}` }, 'o OpenRouter'), () => 'O OpenRouter reconheceu a chave.')
+      if (!p.url) return { ok: false, estado: 'sem-resposta', mensagem: `${p.nome} não tem teste automático aqui. Dá para salvar sem testar; o primeiro uso confirma.` }
+      const r = await pedir(`${p.url.replace(/\/+$/, '')}/models`, { Authorization: `Bearer ${valor}`, Accept: 'application/json' }, p.nome)
+      // Sem /models (404/405): não dá para confirmar, mas também não é recusa.
+      if (r.resposta && (r.resposta.status === 404 || r.resposta.status === 405)) return { ok: false, estado: 'sem-resposta', mensagem: `${p.nome} não tem como conferir a chave por aqui. Dá para salvar sem testar; o primeiro uso confirma.` }
+      return julgar(r, () => `${p.nome} reconheceu a chave.`)
+    }
   }
+}
+
+/** Modelo de um papel: o provedor existe, a chave dele está configurada e, se possível, o modelo está no catálogo. */
+function conferirModelo(valor: string): ResultadoDoTeste {
+  if (valor === 'mesmo') return { ok: true, estado: 'valida', mensagem: 'O revisor usa o mesmo modelo do chat.' }
+  const partes = lerModelo(valor)
+  if (!partes || !provedorExiste(partes.provedor)) return { ok: false, estado: 'invalida', mensagem: 'Provedor desconhecido. Use provedor/modelo, por exemplo deepseek/deepseek-v4-pro.' }
+  const variaveis = variaveisDoProvedor(partes.provedor)
+  if (!variaveis.some((v) => process.env[v]?.trim())) {
+    const rotulo = provedorPorVariavel(variaveis[0] ?? '')?.nome ?? partes.provedor
+    return { ok: false, estado: 'incompleta', mensagem: `Salve antes a chave de ${rotulo} (${variaveis[0] ?? 'sem variável'})${provedorPorVariavel(variaveis[0] ?? '') ? ': use o + Adicionar provedor' : ''}.` }
+  }
+  if (!modeloNoCatalogo(partes.provedor, partes.modelo)) return { ok: false, estado: 'sem-resposta', mensagem: `"${partes.modelo}" não está no catálogo de ${partes.provedor} desta versão. Se o nome estiver certo (modelo novo), salve mesmo assim; o primeiro uso confirma.` }
+  return { ok: true, estado: 'valida', mensagem: `Modelo do catálogo, com a chave de ${partes.provedor} configurada.` }
 }
 
 // ---------- gravar e remover ----------

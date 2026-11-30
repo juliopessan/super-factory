@@ -2,6 +2,7 @@
 // Todas as ferramentas rodam no sandbox: nada toca a máquina de quem opera a Factory.
 
 import { Agent } from '@mastra/core/agent'
+import { MODELO_PADRAO_DO_CONSTRUTOR } from '../../factory/chaves.ts'
 import { RequestContext } from '@mastra/core/request-context'
 import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
@@ -17,7 +18,10 @@ import type { Executor } from '../../factory/sandbox.ts'
 import type { Reprodutor } from '../../factory/triagem-bug.ts'
 import { guardaDeSaida } from '../processors/guarda-saida.ts'
 
-export const MODELO_CONSTRUTOR = process.env.SUPER_FACTORY_BUILDER_MODEL?.trim() || 'anthropic/claude-sonnet-5-5'
+/** Lido a cada chamada: trocar o modelo do construtor no painel vale no próximo card, sem reiniciar. */
+export function modeloDoConstrutor(): string {
+  return process.env.SUPER_FACTORY_BUILDER_MODEL?.trim() || MODELO_PADRAO_DO_CONSTRUTOR
+}
 
 function executorDo(contexto: { requestContext?: RequestContext } | undefined): Executor {
   const executor = contexto?.requestContext?.get('executor') as Executor | undefined
@@ -112,7 +116,7 @@ export const construtor = new Agent({
     'Não leia nem imprima credenciais. Não desative testes para passar.',
     'Termine com um resumo curto: o que mudou, quais arquivos e o resultado do teste. Depois do resumo, escreva UMA linha por critério de aceite, na ordem em que eles foram numerados no pedido, neste formato exato: "CRITERIO <n>: <arquivo de teste>" (vários arquivos separados por vírgula; "CRITERIO <n>: nenhum" se nenhum teste cobre). A Factory confere se o arquivo está no diff e se a suíte passou; não invente um teste que você não escreveu.',
   ].join('\n'),
-  model: MODELO_CONSTRUTOR,
+  model: () => modeloDoConstrutor(),
   maxRetries: 2,
   tools: { lerArquivo, escreverArquivo, listarArquivos, buscar, executarComando },
   defaultOptions: { maxSteps: 60 },
@@ -133,7 +137,7 @@ export const reprodutor = new Agent({
     'Não faça commit, push nem deploy. Não leia nem imprima credenciais.',
     'Termine com uma frase: qual teste escreveu e se ele falhou.',
   ].join('\n'),
-  model: MODELO_CONSTRUTOR,
+  model: () => modeloDoConstrutor(),
   maxRetries: 2,
   tools: { lerArquivo, escreverArquivo, listarArquivos, buscar, executarComando },
   defaultOptions: { maxSteps: 30 },

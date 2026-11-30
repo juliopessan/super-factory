@@ -203,7 +203,7 @@ async function testarWorkflow(): Promise<void> {
 
   const status = await fetch(BASE + '/configuracoes/chaves')
   const itens = ((await status.json()) as { itens?: Array<{ nome: string; valor: string | null }> }).itens ?? []
-  conferir('chaves: o painel lista as sete chaves e não devolve nenhum segredo', status.status === 200 && itens.length === 7 && itens.every((item) => item.nome === 'AZURE_DEVOPS_ORG' || item.valor === null))
+  conferir('chaves: o painel lista as dez chaves (sete de acesso e os três papéis) e não devolve nenhum segredo', status.status === 200 && itens.length === 10 && itens.every((item) => item.nome === 'AZURE_DEVOPS_ORG' || /^SUPER_FACTORY_/.test(item.nome) || item.valor === null))
   const semOrigem = await fetch(BASE + '/configuracoes/chaves', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sf-csrf': '1' }, body: JSON.stringify({ acao: 'remover', nome: 'GITHUB_TOKEN' }) })
   conferir('chaves: pedido sem Origin é recusado', semOrigem.status === 403)
 
@@ -386,7 +386,7 @@ async function testarNavegador(): Promise<void> {
     await pagina.locator('#sf-chaves-secao iframe').waitFor({ timeout: 15000 })
     const secao = pagina.frameLocator('#sf-chaves-secao iframe')
     await secao.locator('form.chave').first().waitFor()
-    conferir('chaves: o Settings tem a seção com as sete chaves e campos de senha', (await secao.locator('form.chave').count()) === 7 && (await secao.locator('input[type=password]').count()) === 6)
+    conferir('chaves: o Settings tem a seção com as dez chaves, os campos de senha e o + Adicionar provedor', (await secao.locator('form.chave').count()) === 10 && (await secao.locator('input[type=password]').count()) === 6 && (await secao.locator('button.mais').count()) === 1)
     conferir('chaves: a seção fica depois de General e da conexão, sem abas nem rodapé do popup', /Chaves e acessos/.test(await pagina.locator('#sf-chaves-secao h2').innerText()) && (await secao.locator('.abas').isVisible()) === false && (await secao.locator('#fechar').count()) === 0)
     conferir('chaves: o iframe ajusta a altura ao conteúdo', (await pagina.locator('#sf-chaves-secao iframe').evaluate((e: Element) => e.getBoundingClientRect().height)) > 400)
     for (const rota of ['tools', 'mcps']) {
