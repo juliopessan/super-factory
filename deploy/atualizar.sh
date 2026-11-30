@@ -16,6 +16,8 @@ fi
 if [ -f "$COMPOSE" ]; then
   sudo -u "$DONO" git pull --ff-only
   docker compose -f "$COMPOSE" up -d --build
+  # Confere a âncora da imagem do sandbox (cria se faltar, avisa se a imagem sumiu).
+  bash "$PASTA/deploy/ancorar-sandbox.sh" || true
   for _ in $(seq 1 60); do
     if docker exec super-factory curl -fsS -o /dev/null http://127.0.0.1:4721/ 2>/dev/null; then
       echo "✓ Atualizada: $(git -c safe.directory="$PASTA" log --oneline -1)"
