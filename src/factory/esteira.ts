@@ -31,7 +31,10 @@ export type EstadoDaEsteira = {
   esperas: Record<string, { n: number; ate: string; motivo: string }>
   /** Cards que a esteira já mandou para uma onda e ainda esperam vaga em ready: ocupam vaga até começar ou desistir. */
   admitidos?: Record<string, { em: string; repositorio: string }>
-  /** Só estes repositórios (owner/repo, forma canônica). null ou vazio: todos. Os outros ficam como estão, sem a esteira tocar. */
+  /**
+   * Filtro escolhido no chat (owner/repo, forma canônica). Ausente ou null: ninguém escolheu (vale o .env).
+   * Lista vazia: a pessoa escolheu TODOS, e isso vale mais que o .env. Os repositórios de fora ficam como estão.
+   */
   repositorios?: string[] | null
 }
 
@@ -65,7 +68,8 @@ export function ligarEsteira(ligada: boolean, por: string, agora: Date = new Dat
   let saida = ESTADO_INICIAL
   atualizarEstado((e) => {
     const atual = estadoDaEsteira(e)
-    const filtro = repositorios === undefined ? (atual.repositorios ?? null) : repositorios.length ? [...new Set(repositorios.map(chaveDoRepositorio))] : null
+    // [] é escolha explícita (todos) e fica gravada como [], para não cair de volta no filtro do .env.
+    const filtro = repositorios === undefined ? (atual.repositorios ?? null) : [...new Set(repositorios.map(chaveDoRepositorio))]
     saida = { ...atual, ligada, alteradaPor: por.slice(0, 60), alteradaEm: agora.toISOString(), repositorios: filtro }
     return { ...e, esteira: saida }
   })
@@ -75,7 +79,8 @@ export function ligarEsteira(ligada: boolean, por: string, agora: Date = new Dat
 /** Os repositórios que a esteira atende: o que a pessoa escolheu no chat, senão SUPER_FACTORY_ESTEIRA_REPOSITORIOS, senão todos (null). */
 export function repositoriosDaEsteira(estado: FabricaEstado = lerEstado(), env: Record<string, string | undefined> = process.env): string[] | null {
   const doChat = estadoDaEsteira(estado).repositorios
-  if (doChat?.length) return doChat
+  // Escolhido no chat vale mais que o .env, inclusive a escolha "todos" (lista vazia).
+  if (Array.isArray(doChat)) return doChat.length ? doChat : null
   const doEnv = (env.SUPER_FACTORY_ESTEIRA_REPOSITORIOS ?? '').split(/[,\s]+/).map((r) => r.trim()).filter(Boolean).map(chaveDoRepositorio)
   return doEnv.length ? doEnv : null
 }

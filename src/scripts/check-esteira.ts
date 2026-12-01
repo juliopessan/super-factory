@@ -253,7 +253,13 @@ const semTeto = () => false
   assert.deepEqual(es.repositoriosDaEsteira(lerEstado(), {}), ['juliopessan/fde-os'])
   es.ligarEsteira(true, 'Julio Pessan', em(80_004), [])
   assert.equal(es.repositoriosDaEsteira(lerEstado(), {}), null)
+  // "todos", escolhido no chat, vale mais que o filtro do .env
+  assert.equal(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a, acme/b' }), null, 'limpar o filtro no chat prevalece sobre o .env')
+  es.ligarEsteira(false, 'Julio Pessan', em(80_004))
+  es.ligarEsteira(true, 'Julio Pessan', em(80_004))
+  assert.equal(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a' }), null, 'desligar e religar mantém a escolha "todos"')
   // o .env vale quando ninguém escolheu no chat
+  atualizarEstado((s) => ({ ...s, esteira: { ...es.estadoDaEsteira(s), repositorios: null } }))
   assert.deepEqual(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a, acme/b' }), ['acme/a', 'acme/b'])
   es.ligarEsteira(true, 'Ana', em(80_005))
 }
