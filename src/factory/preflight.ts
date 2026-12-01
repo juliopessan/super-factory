@@ -34,7 +34,8 @@ export function exigenciasDosArquivos(arquivos: string[], usaUv = false): Exigen
   const node = tem(/^package\.json$/)
   if (node) saida.push({ pilha: 'Node', precisa: ['node', 'npm'], porque: `${node} pede instalar dependências` })
   const py = tem(/^(requirements[^/]*\.txt|pyproject\.toml|setup\.py|Pipfile)$/)
-  if (py) saida.push({ pilha: 'Python', precisa: ['python3', 'pip'], porque: `${py} pede pip install` })
+  // Com uv.lock na pasta do projeto, o modo autônomo instala e testa pelo uv (uv sync / uv run): pip não entra.
+  if (py) saida.push(arquivos.includes('uv.lock') ? { pilha: 'Python', precisa: ['python3'], porque: `${py} pede Python` } : { pilha: 'Python', precisa: ['python3', 'pip'], porque: `${py} pede pip install` })
   // uv (Astral): projeto com uv.lock, ou com script que chama uv, só instala e testa com ele.
   if (usaUv) saida.push({ pilha: 'uv', precisa: ['uv'], porque: 'o projeto usa uv (uv.lock ou script com uv run)' })
   const go = tem(/^go\.mod$/)
