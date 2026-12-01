@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { segmento } from './guards.ts'
-import { catalogoDeProvedores, lerModelo, modeloNoCatalogo, provedorExiste, provedorPorVariavel, variaveisDoProvedor } from './provedores.ts'
+import { catalogoDeProvedores, lerModelo, modeloNoCatalogo, modelosDosProvedores, provedorExiste, provedorPorVariavel, provedoresConfigurados, variaveisDoProvedor } from './provedores.ts'
 
 export type Definicao = {
   nome: string
@@ -36,8 +36,9 @@ export const DEFINICOES: Definicao[] = [
   { nome: 'ANTHROPIC_API_KEY', rotulo: 'Anthropic (Claude)', grupo: 'modelo', secreto: true, ajuda: 'Libera os modelos Claude. O construtor usa Claude por padrão; com outro modelo no papel do construtor, esta chave passa a ser opcional.' },
   { nome: 'OPENAI_API_KEY', rotulo: 'OpenAI', grupo: 'modelo', secreto: true, ajuda: 'Opcional. Libera os modelos da OpenAI no chat do Studio.' },
   { nome: 'GOOGLE_API_KEY', rotulo: 'Google (Gemini)', grupo: 'modelo', secreto: true, ajuda: 'Opcional. Libera os modelos do Gemini no chat do Studio.' },
-  { nome: 'SUPER_FACTORY_BUILDER_MODEL', rotulo: 'Construtor (escreve o código dos cards)', grupo: 'papel', secreto: false, exemplo: MODELO_PADRAO_DO_CONSTRUTOR, ajuda: `Formato provedor/modelo, por exemplo deepseek/deepseek-v4-pro ou openrouter/qwen/qwen3-coder. Vazio: ${MODELO_PADRAO_DO_CONSTRUTOR}. A chave do provedor precisa estar salva acima. Vale no próximo card.` },
-  { nome: 'SUPER_FACTORY_MODEL', rotulo: 'Chat (Chief e agentes)', grupo: 'papel', secreto: false, exemplo: 'anthropic/claude-sonnet-5-5', ajuda: 'Formato provedor/modelo. Vazio: o primeiro provedor com chave entre OpenAI, Anthropic e Google. Vale na próxima mensagem.' },
+  { nome: 'OPENROUTER_API_KEY', rotulo: 'OpenRouter', grupo: 'modelo', secreto: true, docUrl: 'https://openrouter.ai/models', ajuda: 'Opcional. Uma chave só para centenas de modelos (Claude, GPT, Gemini, DeepSeek, Qwen, Kimi…). Use como openrouter/<fornecedor>/<modelo>, por exemplo openrouter/anthropic/claude-sonnet-5.5, nos papéis abaixo ou no chat do Studio.' },
+  { nome: 'SUPER_FACTORY_BUILDER_MODEL', rotulo: 'Construtor (escreve o código dos cards)', grupo: 'papel', secreto: false, exemplo: MODELO_PADRAO_DO_CONSTRUTOR, ajuda: `Formato provedor/modelo, por exemplo openrouter/anthropic/claude-sonnet-5.5 ou deepseek/deepseek-v4-pro (o campo sugere os modelos dos provedores com chave). Vazio: ${MODELO_PADRAO_DO_CONSTRUTOR}. A chave do provedor precisa estar salva acima. Vale no próximo card.` },
+  { nome: 'SUPER_FACTORY_MODEL', rotulo: 'Chat (Chief e agentes)', grupo: 'papel', secreto: false, exemplo: 'anthropic/claude-sonnet-5-5', ajuda: 'Formato provedor/modelo. Vazio: o primeiro provedor com chave entre OpenAI, Anthropic, Google e OpenRouter. Vale na próxima mensagem.' },
   { nome: 'SUPER_FACTORY_REVIEWER_MODEL', rotulo: 'Revisor e Improver', grupo: 'papel', secreto: false, exemplo: 'anthropic/claude-opus-5-5', ajuda: 'Formato provedor/modelo, ou "mesmo" para usar o do chat. Vazio: claude-opus-5-5 com a chave da Anthropic, senão o do chat. Um juiz de outro modelo tende a concordar menos com o construtor.' },
   { nome: 'GITHUB_TOKEN', rotulo: 'GitHub: token', grupo: 'repositorio', secreto: true, autonomo: true, ajuda: 'Token fine-grained só nos repositórios da Factory: Contents, Pull requests e Issues com Read and write.' },
   { nome: 'GITHUB_PROJECT_TOKEN', rotulo: 'GitHub: token do Project', grupo: 'repositorio', secreto: true, ajuda: 'Opcional. Para ler e organizar o GitHub Project. Project de usuário exige token clássico com os escopos repo e project; sem esta chave, vale o token do GitHub acima.' },
@@ -207,7 +208,7 @@ export type ItemDeStatus = {
 
 export type ItemDoCatalogo = { id: string; nome: string; variavel: string; exemplos: string[]; modelos: number; docUrl: string | null; ajuda: string; naLista: boolean }
 
-export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCatalogo[]; cofre: { chaveDe: Cofre['chaveDe']; corrompido: boolean } } {
+export function estadoDasChaves(): { itens: ItemDeStatus[]; modelos: string[]; catalogo: ItemDoCatalogo[]; cofre: { chaveDe: Cofre['chaveDe']; corrompido: boolean } } {
   const cofre = lerCofre()
   const noAmbiente = (nome: string) => (originais.has(nome) ? originais.get(nome) : process.env[nome])?.trim()
   // A chave que o construtor exige é a do provedor do modelo dele (Anthropic por padrão).
@@ -243,8 +244,11 @@ export function estadoDasChaves(): { itens: ItemDeStatus[]; catalogo: ItemDoCata
   const itens = [...fixosDeModelo, ...adicionados, ...DEFINICOES.filter((d) => d.grupo !== 'modelo')].map(item)
   // Já tem cartão na tela (configurado ou faltando): fica fora da busca do "+", para não abrir um segundo formulário.
   const naLista = new Set(itens.map((i) => i.nome))
+  // Sugestões para os campos de papel: os modelos dos provedores que já têm chave (painel ou .env).
+  const provedoresComChave = provedoresConfigurados(new Set(itens.filter((i) => i.configurada && i.grupo === 'modelo').map((i) => i.nome)))
   return {
     itens,
+    modelos: modelosDosProvedores(provedoresComChave),
     catalogo: catalogo.map((p) => ({ id: p.id, nome: p.nome, variavel: p.variavel, exemplos: p.exemplos, modelos: p.modelos, docUrl: p.docUrl, ajuda: definicao(p.variavel)!.ajuda, naLista: naLista.has(p.variavel) })),
     cofre: { chaveDe: cofre.chaveDe, corrompido: cofre.corrompido },
   }
@@ -312,6 +316,9 @@ export async function testarChave(
       return julgar(await pedir('https://api.openai.com/v1/models', { Authorization: `Bearer ${valor}` }, 'a OpenAI'), () => 'A OpenAI reconheceu a chave.')
     case 'GOOGLE_API_KEY':
       return julgar(await pedir('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { 'x-goog-api-key': valor }, 'o Google'), () => 'O Google reconheceu a chave.')
+    case 'OPENROUTER_API_KEY':
+      // A lista de modelos do OpenRouter é pública: o teste certo é o endpoint da própria chave.
+      return julgar(await pedir('https://openrouter.ai/api/v1/key', { Authorization: `Bearer ${valor}` }, 'o OpenRouter'), () => 'O OpenRouter reconheceu a chave.')
     case 'GITHUB_TOKEN':
       return julgar(
         await pedir('https://api.github.com/user', { Authorization: `Bearer ${valor}`, Accept: 'application/vnd.github+json', 'User-Agent': 'super-factory' }, 'o GitHub'),

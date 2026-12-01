@@ -20,7 +20,7 @@ export type ProvedorDoCatalogo = {
 type Registro = { name?: string; apiKeyEnvVar?: string | string[]; url?: string; docUrl?: string; models?: string[]; gateway?: string }
 
 /** Provedores que já têm cartão fixo no painel. */
-export const PROVEDORES_FIXOS = new Set(['anthropic', 'openai', 'google'])
+export const PROVEDORES_FIXOS = new Set(['anthropic', 'openai', 'google', 'openrouter'])
 
 const NOME_DE_CHAVE = /^[A-Z][A-Z0-9_]{2,60}_(API_KEY|TOKEN|PAT|KEY)$/
 // Nunca pelo catálogo: credenciais de repositório, variáveis da Factory, do Mastra, do Node e do npm.
@@ -85,4 +85,18 @@ export function temChaveDoModelo(modelo: string, ambiente: NodeJS.ProcessEnv = p
   const partes = lerModelo(modelo)
   if (!partes) return false
   return variaveisDoProvedor(partes.provedor).some((v) => Boolean(ambiente[v]?.trim()))
+}
+
+/** Provedores (ids do registro) cujas variáveis de chave estão entre as configuradas. */
+export function provedoresConfigurados(variaveis: Set<string>): string[] {
+  return Object.keys(registro()).filter((id) => variaveisDoProvedor(id).some((v) => variaveis.has(v)))
+}
+
+const MAXIMO_DE_SUGESTOES = 1500
+
+/** provedor/modelo de cada modelo do catálogo desses provedores, para o campo de papel sugerir enquanto se digita. */
+export function modelosDosProvedores(ids: string[]): string[] {
+  const saida: string[] = []
+  for (const id of ids) for (const m of registro()[id]?.models ?? []) if (saida.length < MAXIMO_DE_SUGESTOES) saida.push(`${id}/${m}`)
+  return saida
 }

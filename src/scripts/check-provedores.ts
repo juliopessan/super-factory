@@ -22,9 +22,10 @@ const { tratarChaves, paginaConfiguracoes } = await import('../super-factory/con
   const ids = new Set(cat.map((p) => p.id))
   assert.ok(cat.length > 100, `o catálogo tem os provedores do Mastra (${cat.length})`)
   assert.equal(pv.provedorPorId('deepseek')?.variavel, 'DEEPSEEK_API_KEY')
-  assert.equal(pv.provedorPorId('openrouter')?.variavel, 'OPENROUTER_API_KEY')
+  assert.equal(pv.provedorPorId('openrouter'), undefined, 'o OpenRouter tem cartão fixo, fora do +')
+  assert.equal(chaves.definicao('OPENROUTER_API_KEY')?.adicionado, undefined)
   assert.equal(pv.provedorPorId('groq')?.variavel, 'GROQ_API_KEY')
-  for (const fixo of ['anthropic', 'openai', 'google']) assert.equal(ids.has(fixo), false, `${fixo} já tem cartão fixo`)
+  for (const fixo of ['anthropic', 'openai', 'google', 'openrouter']) assert.equal(ids.has(fixo), false, `${fixo} já tem cartão fixo`)
   assert.equal(ids.has('netlify'), false, 'provedor de duas variáveis fica fora')
   assert.equal(ids.has('cloudflare-workers-ai'), false, 'endereço que depende de outra variável fica fora')
   for (const p of cat) {
@@ -177,6 +178,34 @@ const CHAVE = 'sk-' + 'd'.repeat(40)
   assert.equal(JSON.stringify(await lerEstado()).includes('gggggggg'), false)
   delete process.env.GOOGLE_GENERATIVE_AI_API_KEY
   delete process.env.SUPER_FACTORY_BUILDER_MODEL
+}
+
+// ---------- OpenRouter: cartão fixo, sugestões de modelo e modelo padrão do chat ----------
+{
+  let e = await lerEstado()
+  assert.equal(e.itens.some((i) => i.nome === 'OPENROUTER_API_KEY' && !i.adicionado), true, 'cartão fixo, sem precisar do +')
+  assert.equal(((e as unknown as { modelos: string[] }).modelos ?? []).some((m) => m.startsWith('openrouter/')), false, 'sem chave, não sugere modelos dele')
+  const r = await chamar({ acao: 'salvar', nome: 'OPENROUTER_API_KEY', valor: CHAVE }, falso(200))
+  assert.equal(r.salvo, true)
+  assert.equal(pedidos.at(-1), 'https://openrouter.ai/api/v1/key')
+  e = await lerEstado()
+  const modelos = (e as unknown as { modelos: string[] }).modelos
+  assert.ok(modelos.includes('openrouter/anthropic/claude-sonnet-5.5'), 'com a chave, os modelos do OpenRouter viram sugestão nos papéis')
+  assert.ok(modelos.length > 300)
+  const html = await paginaConfiguracoes({ embed: false, tema: null }).text()
+  assert.match(html, /setAttribute\('list', 'sf-modelos'\)/)
+  // só a chave do OpenRouter (e nenhum modelo escolhido): o chat usa um modelo dele, e não o modelo local da Factory
+  await chamar({ acao: 'remover', nome: 'SUPER_FACTORY_MODEL' })
+  const { modeloConfigurado, origemDoModelo } = await import('../super-factory/model.ts')
+  assert.equal(origemDoModelo(), 'openrouter/anthropic/claude-sonnet-5.5')
+  assert.equal(modeloConfigurado(), 'openrouter/anthropic/claude-sonnet-5.5')
+  // papel do construtor com um modelo do OpenRouter
+  const papel = await chamar({ acao: 'salvar', nome: 'SUPER_FACTORY_BUILDER_MODEL', valor: 'openrouter/anthropic/claude-sonnet-5.5' })
+  assert.equal(papel.salvo, true, papel.teste?.mensagem ?? papel.erro ?? '')
+  assert.equal(chaves.provedorDoConstrutor(), 'openrouter')
+  await chamar({ acao: 'remover', nome: 'SUPER_FACTORY_BUILDER_MODEL' })
+  await chamar({ acao: 'remover', nome: 'OPENROUTER_API_KEY' })
+  assert.equal(process.env.OPENROUTER_API_KEY, undefined)
 }
 
 // ---------- o construtor lê o modelo a cada chamada ----------

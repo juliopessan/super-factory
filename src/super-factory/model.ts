@@ -4,6 +4,7 @@ const MODELOS = {
   openai: 'openai/gpt-6.1-sol',
   anthropic: 'anthropic/claude-sonnet-5-5',
   google: 'google/gemini-3.8-flash',
+  openrouter: 'openrouter/anthropic/claude-sonnet-5.5',
 } as const
 
 function modeloEscolhido(): string {
@@ -16,6 +17,7 @@ export function modeloConfigurado(): string | ReturnType<typeof criarFactoryMode
   if (process.env.OPENAI_API_KEY) return MODELOS.openai
   if (process.env.ANTHROPIC_API_KEY) return MODELOS.anthropic
   if (process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY) return MODELOS.google
+  if (process.env.OPENROUTER_API_KEY) return MODELOS.openrouter
   return criarFactoryModel()
 }
 
@@ -25,6 +27,7 @@ export function origemDoModelo(): string {
   if (process.env.OPENAI_API_KEY) return MODELOS.openai
   if (process.env.ANTHROPIC_API_KEY) return MODELOS.anthropic
   if (process.env.GOOGLE_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY) return MODELOS.google
+  if (process.env.OPENROUTER_API_KEY) return MODELOS.openrouter
   return 'super-factory/factory'
 }
 
