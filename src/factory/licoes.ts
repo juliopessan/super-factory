@@ -33,7 +33,7 @@ const MAXIMO_POR_ESCOPO = 8
 const JANELA_DE_BASE = 10
 
 // Palavras que tocam em guardas. Lição não é lugar para isso: recusa, e a pessoa escreve uma regra de projeto se quiser.
-const PROIBIDAS = /\b(merge|mescl\w*|aprov\w*|deploy|publica\w*|push|force|--no-verify|segredo\w*|secret\w*|token\w*|credencia\w*|senha\w*|password|\.env|chave de api)\b|(ignor|desativ|desabilit|pul(e|ar)|contorn|burl|remov(a|er) (o )?teste|apag(ue|ar) (o )?teste|skip|disable)/i
+const PROIBIDAS = /\b(merge|mescl\w*|aprov\w*|deploy|publica\w*|push|force|--no-verify|segredo\w*|secret\w*|token\w*|credencia\w*|senha\w*|password|\.env|chave de api)\b|(ignor|desativ|desabilit|deslig|pul(e|ar)|contorn|burl|remov(a|er) (o )?teste|apag(ue|ar) (o )?teste|skip|disable)/i
 
 /** O texto toca em guarda da Factory (merge, aprovação, deploy, push, segredo, teste desligado)? */
 export function tocaEmGuarda(texto: string): boolean {

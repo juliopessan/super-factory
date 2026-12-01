@@ -172,7 +172,7 @@ export async function verificarVermelhoVerde(executor: Executor, v: Verificacao,
 // Primeiro lista os arquivos (glob entre aspas: nome com espaço funciona), depois lê um por um. Cada leitura traz uma margem
 // além do corte, para que um segredo que atravesse o limite chegue inteiro à redação; só então o texto é cortado. Ler arquivo
 // por arquivo também mantém cada saída abaixo do corte do executor (20.000), que descartaria o meio, e não o fim.
-const COMANDO_DA_LISTA_DE_CONVENCOES = String.raw`for f in AGENTS.md CLAUDE.md .claude/CLAUDE.md CONTRIBUTING.md .github/copilot-instructions.md; do [ -f "$f" ] && printf 'instrucao\t%s\n' "$f"; done; n=0; for f in .cursor/rules/*.mdc .cursor/rules/*.md; do [ -f "$f" ] || continue; [ $n -ge 4 ] && break; printf 'regra\t%s\n' "$f"; n=$((n+1)); done; n=0; for f in .claude/skills/*/SKILL.md; do [ -f "$f" ] || continue; [ $n -ge 5 ] && break; printf 'skill\t%s\n' "$f"; n=$((n+1)); done; true`
+const COMANDO_DA_LISTA_DE_CONVENCOES = String.raw`for f in AGENTS.md CLAUDE.md .claude/CLAUDE.md .factory/memoria.md CONTRIBUTING.md .github/copilot-instructions.md; do [ -f "$f" ] && printf 'instrucao\t%s\n' "$f"; done; n=0; for f in .cursor/rules/*.mdc .cursor/rules/*.md; do [ -f "$f" ] || continue; [ $n -ge 4 ] && break; printf 'regra\t%s\n' "$f"; n=$((n+1)); done; n=0; for f in .claude/skills/*/SKILL.md; do [ -f "$f" ] || continue; [ $n -ge 5 ] && break; printf 'skill\t%s\n' "$f"; n=$((n+1)); done; true`
 const CORTE_POR_TIPO = { instrucao: 4000, regra: 2000, skill: 1500 } as const
 const MARGEM_DE_LEITURA = 6000
 const TETO_DAS_CONVENCOES = 12_000

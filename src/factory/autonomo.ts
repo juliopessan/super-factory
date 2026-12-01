@@ -2,6 +2,7 @@
 // A Factory clona o repositório num container, implementa, roda os testes do próprio
 // repositório e abre o PR. Merge e deploy continuam com uma pessoa.
 
+import { ARQUIVO_PROPRIO, aplicarBloco, linhasDoPlano, memoriaLigada, montarBloco, type ItemDoPlano } from './memoria.ts'
 import { limiteDoProvedor, registrarLimiteDoModelo } from './pausa-do-modelo.ts'
 import { criarRascunhoAzure, type AzureDeps } from './azure.ts'
 import { criarRascunhoGithub, type GithubDeps } from './github.ts'
@@ -45,7 +46,7 @@ export type Implementador = (contexto: {
   melhoria?: string | null
   /** Mapa do repositório (pastas, telas, rotas, entradas, testes), gerado do que foi clonado. */
   mapa?: string | null
-}) => Promise<{ resumo: string; uso?: { entrada: number; saida: number }; acoes?: AcaoDoConstrutor[]; /** Qual teste o construtor diz que cobre cada critério (posição começando em 1). */ criterios?: Array<{ n: number; testes: string[] }> }>
+}) => Promise<{ resumo: string; uso?: { entrada: number; saida: number }; acoes?: AcaoDoConstrutor[]; /** Qual teste o construtor diz que cobre cada critério (posição começando em 1). */ criterios?: Array<{ n: number; testes: string[] }>; /** Lista de tarefas que o construtor manteve (atualizarPlano). */ plano?: ItemDoPlano[] | null; /** Até 3 notas para a memória do repositório (linhas MEMORIA). */ notasDeMemoria?: string[] }>
 
 export type DepsAutonomo = {
   criarExecutor: (cardId: string) => Promise<Executor>
@@ -54,6 +55,8 @@ export type DepsAutonomo = {
   github?: GithubDeps
   azure?: AzureDeps
   tentativas?: number
+  /** Atualiza a memória do repositório (AGENTS.md ou .factory/memoria.md) dentro do PR. Padrão: liga (SUPER_FACTORY_MEMORIA=nao desliga). */
+  memoria?: boolean
   /** Comenta na issue de origem quando o PR abre. O ensaio desliga: nada pode tocar um repositório de verdade. Padrão: liga. */
   comentarNaDemanda?: boolean
   /** Verificação completa: baseline antes da mudança, lint, typecheck e build como checks, e vermelho→verde em bug. Mais tempo por card; padrão: desligada aqui, ligada no ambiente real. */
@@ -409,7 +412,9 @@ export const FASES_AUTONOMO: FaseAutonomo[] = [
           // O teto absoluto e o que já havia gasto neste nível vêm de quem calculou o orçamento (resta).
           return pararCom({ ...contexto, estado, verificacao }, resta ? mensagemDoTeto(resta.nivel, resta.gasto + gasto, resta.teto) : erro.message)
         }
-        const { resumo, uso, acoes, criterios: mapaDoConstrutor } = tentado
+        const { resumo, uso, acoes, criterios: mapaDoConstrutor, plano, notasDeMemoria } = tentado
+        if (plano?.length) estado = { ...estado, plano }
+        if (notasDeMemoria) estado = { ...estado, notasDeMemoria }
         if (uso) deps.registrarGasto?.(`card:${estado.card.id}`, uso.entrada + uso.saida)
         ultimoResumo = resumo
         if (mapaDoConstrutor?.length) mapaDeCriterios = mapaDoConstrutor
@@ -567,6 +572,8 @@ export const FASES_AUTONOMO: FaseAutonomo[] = [
       let estado = contexto.estado
       const mudancas = await executor.executar('git status --porcelain')
       if (!mudancas.saida.trim()) return pararCom(contexto, 'O agente não mudou nenhum arquivo.')
+      // Memória do repositório: entra neste mesmo PR e só vale se uma pessoa mesclar (nunca é gravada fora do PR).
+      if (deps.memoria !== false && memoriaLigada()) estado = await gravarMemoria(executor, estado, contexto.verificacao ?? null)
       const diff = await executor.executar('git add -A && git diff --cached')
       const segredos = varrerSegredos(diff.saida)
       if (segredos.encontrado) return pararCom(contexto, `O diff tem padrão de segredo (${segredos.rotulos.join(', ')}). Nada foi enviado.`)
@@ -631,6 +638,10 @@ export const FASES_AUTONOMO: FaseAutonomo[] = [
         '',
         ...(estado.criterios?.length
           ? ['### Resultado por critério', ...estado.criterios.map((c) => `${c.n}. ${c.texto} → **${c.status}**\n   ${c.evidencia}`), '']
+          : []),
+        ...linhasDoPlano(estado.plano),
+        ...(estado.memoria
+          ? ['### Memória do repositório', `Este PR também atualiza \`${estado.memoria.arquivo}\` (bloco "Aprendido pela Factory"${estado.memoria.fatos ? ', com como instalar e testar, medido no sandbox' : ''}${estado.memoria.notas ? `, e ${estado.memoria.notas} nota(s) do construtor, relatadas e não medidas` : ''}). Mesclar aprova a memória junto com o código; se algo estiver errado, corrija ou apague antes do merge.`, '']
           : []),
         ...(estado.melhorias?.length
           ? ['### Melhoria (Improver)', ...estado.melhorias.map((m) => `- Rodada ${m.rodada}: ${m.antes} → ${m.depois} pontos, **${m.aceita ? 'adotada' : 'descartada (ficou o resultado anterior)'}**. Proposta: ${m.proposta.replace(/\s+/g, ' ').slice(0, 300)}`), '']
@@ -740,4 +751,26 @@ export async function executarAutonomo(pedido: PedidoBruto, deps: DepsAutonomo, 
     await sessao.executor?.encerrar()
   }
   return { estado: contexto.estado, branch: contexto.branch, verificacao: contexto.verificacao }
+}
+
+/** Escreve o bloco de memória no AGENTS.md (se o repositório já tem um) ou em .factory/memoria.md. Falha aqui nunca para o card. */
+export async function gravarMemoria(executor: Executor, estado: Estado, verificacao: Verificacao | null): Promise<Estado> {
+  try {
+    const testesPassaram = estado.checks.some((c) => c.nome === 'testes-no-sandbox' && c.resultado === 'PASS')
+    const temAgents = (await executor.executar('test -f AGENTS.md && echo sim || true')).saida.trim() === 'sim'
+    const arquivo = temAgents ? 'AGENTS.md' : ARQUIVO_PROPRIO
+    const lido = await executor.executar(`cat '${arquivo}' 2>/dev/null || true`)
+    const atual = lido.saida || null
+    const notas = estado.notasDeMemoria ?? []
+    const bloco = montarBloco({ cardId: estado.card.id, data: new Date().toISOString(), verificacao, testesPassaram, notas }, atual)
+    if (!bloco) return estado
+    const novo = aplicarBloco(atual, bloco, !temAgents)
+    if (novo === atual) return estado
+    const base64 = Buffer.from(novo, 'utf8').toString('base64')
+    const escrita = await executor.executar(`mkdir -p .factory && printf '%s' '${base64}' | base64 -d > '${arquivo}'`)
+    if (escrita.codigo !== 0) return anotarAuto(estado, 'delivery', `Memória do repositório não atualizada: ${escrita.erro.slice(0, 120)}`)
+    return anotarAuto({ ...estado, memoria: { arquivo, fatos: testesPassaram && Boolean(verificacao?.verificar), notas: notas.length } }, 'delivery', `Memória do repositório atualizada em ${arquivo} (entra no PR; vale se uma pessoa mesclar).`)
+  } catch {
+    return estado
+  }
 }

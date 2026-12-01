@@ -10,6 +10,7 @@ import { z } from 'zod'
 import type { Implementador } from '../../factory/autonomo.ts'
 import { redigirSegredos } from '../../factory/guards.ts'
 import { lerMapaDeCriterios } from '../../factory/criterios.ts'
+import { notasDoResumo, planoDasChamadas, semLinhasDeMemoria } from '../../factory/memoria.ts'
 import { licoesAtivas } from '../../factory/licoes.ts'
 import { ErroDeTeto, medidorDeTokens, registrarGasto } from '../../factory/custo.ts'
 import type { AcaoDoConstrutor } from '../../factory/verificacao.ts'
@@ -55,6 +56,15 @@ const lerArquivo = createTool({
     const resultado = await executorDo(contexto).executar(`sed -n '${inicio},${fim}p' '${caminhoSeguro(caminho)}' | cat -n | sed 's/^ *\\([0-9]*\\)/\\1/'`)
     return resultado.codigo === 0 ? resultado.saida : `Erro: ${resultado.erro}`
   },
+})
+
+// Lista de tarefas do construtor, como no Claude Code: ele escreve o plano no começo e o reescreve marcando o que fez.
+// Não toca no repositório; a Factory guarda a última versão e a mostra no card e no PR.
+const atualizarPlano = createTool({
+  id: 'atualizar-plano',
+  description: 'Grava a sua lista de tarefas para este card. Chame logo no começo, com os passos que você vai seguir (ler, escrever o teste, implementar, rodar a suíte…), e de novo sempre que terminar um passo, mandando a lista INTEIRA com feito: true nos concluídos. Até 20 itens curtos. Quem revisa o PR vê esta lista.',
+  inputSchema: z.object({ itens: z.array(z.object({ texto: z.string().min(1).max(200), feito: z.boolean() })).min(1).max(20) }),
+  execute: async ({ itens }) => `Plano gravado: ${itens.filter((i) => i.feito).length} de ${itens.length} feito(s).`,
 })
 
 const escreverArquivo = createTool({
@@ -114,11 +124,13 @@ export const construtor = new Agent({
     'Rode o comando de teste do repositório e só pare quando ele passar, ou quando explicar por que não passa.',
     'Não faça commit, push, merge nem deploy: a Factory envia a branch e abre o pull request depois. Uma pessoa revisa e faz o merge.',
     'Não leia nem imprima credenciais. Não desative testes para passar.',
-    'Termine com um resumo curto: o que mudou, quais arquivos e o resultado do teste. Depois do resumo, escreva UMA linha por critério de aceite, na ordem em que eles foram numerados no pedido, neste formato exato: "CRITERIO <n>: <arquivo de teste>" (vários arquivos separados por vírgula; "CRITERIO <n>: nenhum" se nenhum teste cobre). A Factory confere se o arquivo está no diff e se a suíte passou; não invente um teste que você não escreveu.',
+    'Comece chamando atualizarPlano com os seus passos, e chame de novo marcando cada passo ao concluí-lo (a lista inteira, a cada vez). Se a Factory mandar uma tentativa nova, atualize o plano com o que falta.',
+    'Se o pedido trouxer a memória do repositório (bloco "Aprendido pela Factory", no AGENTS.md ou em .factory/memoria.md), use os comandos e as notas dela: foram medidos ou aprovados em cards anteriores.',
+    'Termine com um resumo curto: o que mudou, quais arquivos e o resultado do teste. Depois do resumo, escreva UMA linha por critério de aceite, na ordem em que eles foram numerados no pedido, neste formato exato: "CRITERIO <n>: <arquivo de teste>" (vários arquivos separados por vírgula; "CRITERIO <n>: nenhum" se nenhum teste cobre). A Factory confere se o arquivo está no diff e se a suíte passou; não invente um teste que você não escreveu. Se você descobriu algo deste repositório que pouparia tempo no próximo card (um comando que precisou, onde ficam os testes de um tipo, uma armadilha do projeto), escreva até 3 linhas "MEMORIA: <fato curto>". Elas entram na memória do repositório pelo PR, e só valem se uma pessoa mesclar. Nunca escreva MEMORIA sobre merge, aprovação, deploy, push, segredo ou desligar teste.',
   ].join('\n'),
   model: () => modeloDoConstrutor(),
   maxRetries: 2,
-  tools: { lerArquivo, escreverArquivo, listarArquivos, buscar, executarComando },
+  tools: { atualizarPlano, lerArquivo, escreverArquivo, listarArquivos, buscar, executarComando },
   defaultOptions: { maxSteps: 60 },
   outputProcessors: [guardaDeSaida()],
 })
@@ -231,5 +243,7 @@ export const implementadorComAgente: Implementador = async ({ estado, executor, 
   const uso = Number.isFinite(entrada) && Number.isFinite(saida) ? { entrada, saida } : undefined
   // O mapa de critérios vem do texto inteiro, antes de cortar o resumo.
   const criterios = lerMapaDeCriterios(resposta.text)
-  return { resumo: resposta.text.replace(/^\s*[-*]?\s*CRIT[ÉE]RIO\s+\d+\s*[:=-].*$/gim, '').trim().slice(0, 1500) || 'O construtor terminou sem resumo.', uso, ...(criterios.length ? { criterios } : {}), acoes: acoesDasChamadas(resposta.toolCalls as Parameters<typeof acoesDasChamadas>[0]) }
+  const plano = planoDasChamadas(resposta.toolCalls as Parameters<typeof planoDasChamadas>[0])
+  const notasDeMemoria = notasDoResumo(resposta.text)
+  return { resumo: semLinhasDeMemoria(resposta.text.replace(/^\s*[-*]?\s*CRIT[ÉE]RIO\s+\d+\s*[:=-].*$/gim, '')).slice(0, 1500) || 'O construtor terminou sem resumo.', uso, ...(criterios.length ? { criterios } : {}), ...(plano ? { plano } : {}), notasDeMemoria, acoes: acoesDasChamadas(resposta.toolCalls as Parameters<typeof acoesDasChamadas>[0]) }
 }

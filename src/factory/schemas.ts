@@ -108,6 +108,12 @@ export const estadoSchema = z.object({
   criterios: z.array(z.object({ n: z.number(), texto: z.string(), status: z.enum(['PASS', 'FAIL', 'NOT_RUN', 'BLOCKED']), testes: z.array(z.string()), evidencia: z.string() })).max(30).optional(),
   /** Rodadas de melhoria (Improver): a pontuação antes e depois e se a tentativa nova foi adotada. */
   melhorias: z.array(z.object({ rodada: z.number(), antes: z.number(), depois: z.number(), aceita: z.boolean(), proposta: z.string() })).max(3).optional(),
+  /** Lista de tarefas do construtor (atualizarPlano), como ele a deixou na última tentativa. */
+  plano: z.array(z.object({ texto: z.string(), feito: z.boolean() })).max(20).optional(),
+  /** Notas que o construtor pediu para lembrar (linhas MEMORIA), da última tentativa. */
+  notasDeMemoria: z.array(z.string()).max(3).optional(),
+  /** Onde a memória do repositório foi atualizada neste PR (AGENTS.md ou .factory/memoria.md). */
+  memoria: z.object({ arquivo: z.string(), fatos: z.boolean(), notas: z.number() }).optional(),
   resultadoPr: z.object({ resultado: z.enum(['aceito', 'ajustado', 'recusado', 'aberto']), motivo: z.string(), commitsHumanos: z.number(), mudancasPedidas: z.number(), medidoEm: z.string() }).optional(),
   atualizadoEm: z.string(),
 })

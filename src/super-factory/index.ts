@@ -17,6 +17,7 @@ import { habilidades } from './habilidades.ts'
 import { conduzirInstalacaoFerramenta } from './instalacao.ts'
 import { criarFactory } from './controle.ts'
 import { servidorMcp } from './mcp.ts'
+import { iniciarEsteira } from './esteira-agendador.ts'
 import { evidenciaScorer, portoesScorer, relatorioScorer, revisaoScorer, triagemScorer } from './scorers/factory.ts'
 import {
   abrirCard,
@@ -131,3 +132,6 @@ export const mastra = new Mastra({
 
 // Datasets do Studio abrem com um conjunto de critérios de aceite, em vez de vazios.
 semearConjuntos(mastra).catch((erro) => console.warn(`Conjunto inicial de datasets não criado: ${erro instanceof Error ? erro.message : 'erro desconhecido.'}`))
+
+// Esteira contínua: do ready ao PR sem ninguém pedir, quando ligada (ferramenta esteira do Chief ou SUPER_FACTORY_ESTEIRA=sim).
+iniciarEsteira(mastra)

@@ -34,10 +34,11 @@ import { PARALELISMO_MAXIMO, paralelismoConfigurado } from '../../factory/parale
 import { editarCard as editarCardDoQuadro, lerCardCompleto, moverCard as moverCardDoQuadro, planejarOndaDeCards } from '../../factory/cards.ts'
 import { acompanharLicoes, decidirLicao, proporLicoes as proporLicoesDoQuadro } from '../../factory/licoes.ts'
 import { gastoDoDia, lerTetos, resumoDeCusto } from '../../factory/custo.ts'
-import { abrirPedido, abrirPedidoDeCriterio, cancelarPedido, listarPedidos, resolverVencidos, responderPedido, resumoDosPedidos } from '../../factory/decisoes.ts'
+import { abrirPedido, abrirPedidoDeCriterio, autorValido, cancelarPedido, listarPedidos, resolverVencidos, responderPedido, resumoDosPedidos } from '../../factory/decisoes.ts'
 import { lerParteDoAnexo } from '../../factory/anexos.ts'
 import { CardDoPlanoSchema, validarPlano as validarPlanoDaDemanda } from '../../factory/plano.ts'
 import { bloqueioDaPausa, liberarPausaDoModelo as liberarPausa, pausaAtiva } from '../../factory/pausa-do-modelo.ts'
+import { cicloDaEsteira, esteiraLigada, ligarEsteira, resumoDaEsteira, type ResumoDoCiclo } from '../../factory/esteira.ts'
 import { chaveDoRepositorio, ensaiarDisjuntor, lerConfigDoDisjuntor, resumoDoDisjuntor, retomarDisjuntor as retomarDisjuntorDoRepositorio } from '../../factory/disjuntor.ts'
 import { anexarCI, listarOndas, visaoDaOnda } from '../../factory/ondas.ts'
 import { prepararOnda } from '../../factory/preparar-onda.ts'
@@ -244,7 +245,7 @@ export const pedirDecisao = createTool({
     custoDeNaoFazer: z.string().min(3).max(200).describe('O que se perde se nada for feito.'),
     recomendada: z.string().min(1).max(1).describe('Letra da opção recomendada (A, B, …). A última letra é "não fazer".'),
     porque: z.string().min(10).max(240).describe('Uma razão ligada a quem usa.'),
-    padrao: z.object({ opcao: z.string().min(1).max(1), prazoDias: z.number().int().min(1).max(30) }).describe('Opção reversível que vale se ninguém responder, e em quantos dias. O padrão só registra a escolha: nunca executa nada.'),
+    padrao: z.object({ opcao: z.string().min(1).max(1), prazoDias: z.number().int().min(1).max(30).optional(), prazoHoras: z.number().int().min(1).max(720).optional() }).describe('Opção reversível que vale se ninguém responder, e o prazo: em dias, ou em horas (prefira horas com a esteira ligada, para o trabalho não esperar). Vencido o prazo, a escolha vale e o trabalho segue com ela; dispensa de critério nunca vence sozinha.'),
     naoMedido: z.string().min(8).max(400).describe('O que não foi conferido e poderia mudar a recomendação. Se tudo foi conferido, diga o que e como.'),
     parado: z.string().max(200).optional().describe('O que está parado esperando.'),
     cardId: z.string().regex(/^C-\d+$/).optional(),
@@ -1167,6 +1168,73 @@ export const organizarProjetoGithub = createTool({
   },
 })
 
+export type PedidoDeDisparo = { repositorio?: string; cardIds?: string[]; pedidos?: z.infer<typeof pedidoDaOndaSchema>[]; ensaio?: boolean; revisar?: boolean }
+type ComWorkflows = { getWorkflow: (id: string) => { createRun: () => Promise<{ startAsync: (a: { inputData: unknown }) => Promise<{ runId: string }> }> } | undefined }
+
+/** Dispara a onda: o caminho do iniciarOnda, usado também pela esteira contínua (preflight, tetos, pausa e disjuntor valem igual). */
+export async function dispararOnda(mastra: unknown, bruto: PedidoDeDisparo): Promise<{ ok: boolean; runId: string | null; nota: string; onda?: number | null; iniciados?: string[]; pulados?: Array<{ id: string; motivo: string }>; bloqueados?: Array<{ id: string; motivos: string[] }> }> {
+  if ((bruto.cardIds?.length ?? 0) + (bruto.pedidos?.length ?? 0) > MAXIMO_DE_CARDS_POR_ONDA) return { ok: false, runId: null, nota: `Uma onda leva até ${MAXIMO_DE_CARDS_POR_ONDA} cards, somando cardIds e pedidos.` }
+  // Cards por ID viram pedidos sem abrir card novo; o sandbox é conferido antes de gastar qualquer execução.
+  const preparo = await prepararOnda({ cardIds: bruto.cardIds, pedidos: bruto.pedidos, ensaio: bruto.ensaio, repositorio: bruto.repositorio }, { preflight: depsDoPreflight(), custo: { tetos: lerTetos(), gastoDoDia: () => gastoDoDia() } })
+  if (!preparo.ok) return { ok: false, runId: null, nota: preparo.nota, pulados: preparo.pulados, bloqueados: preparo.bloqueados }
+  const entrada = { pedidos: preparo.pedidos as unknown as z.infer<typeof pedidoDaOndaSchema>[], ensaio: bruto.ensaio, revisar: bruto.revisar }
+  // Erro de chave ou de dependência volta agora, para o agente corrigir, e não depois de a onda já ter começado.
+  try {
+    validarOnda(entrada.pedidos.map((p) => ({ chave: p.chave ?? null, dependeDe: p.dependeDe ?? null })))
+  } catch (erro) {
+    return { ok: false, runId: null, nota: erro instanceof Error ? erro.message : 'Onda inválida.' }
+  }
+  const fluxo = (mastra as ComWorkflows | undefined)?.getWorkflow('onda')
+  if (!fluxo) return { ok: false, runId: null, nota: 'O workflow onda não está registrado neste servidor.' }
+  const execucao = await fluxo.createRun()
+  const { runId } = await execucao.startAsync({ inputData: entrada })
+  const simultaneos = Math.min(paralelismoConfigurado(), entrada.pedidos.length)
+  const empilhados = entrada.pedidos.filter((p) => p.dependeDe).length
+  return {
+    ok: true,
+    runId,
+    onda: preparo.onda,
+    iniciados: entrada.pedidos.map((p) => p.cardId ?? p.titulo),
+    pulados: preparo.pulados,
+    bloqueados: preparo.bloqueados,
+    nota: `${preparo.pulados.length || preparo.bloqueados.length ? `${preparo.nota} ` : ''}Onda${preparo.onda ? ` ${preparo.onda}` : ''} iniciada com ${entrada.pedidos.length} card(s), ${simultaneos} por vez${entrada.ensaio ? ' (ensaio)' : ''}${entrada.revisar && !entrada.ensaio ? ', com revisão automática dos PRs' : ''}${empilhados ? `, ${empilhados} deles empilhado(s) sobre outro (PRs em pilha: o merge segue de baixo para cima)` : ''}. Execução ${runId} em Workflows → onda. Cada card termina em pull request aguardando revisão humana.`,
+  }
+}
+
+let cicloEmAndamento = false
+
+/** Um ciclo da esteira, com o disparo de verdade (o mesmo do iniciarOnda, com revisão automática dos PRs). Nunca dois ao mesmo tempo. */
+export async function rodarCicloDaEsteira(mastra: unknown): Promise<ResumoDoCiclo | null> {
+  if (cicloEmAndamento) return null
+  cicloEmAndamento = true
+  try {
+    return await cicloDaEsteira({ disparar: ({ cardIds, repositorio }) => dispararOnda(mastra, { cardIds, repositorio, revisar: true }) })
+  } finally {
+    cicloEmAndamento = false
+  }
+}
+
+export const esteira = createTool({
+  id: 'esteira',
+  description: 'Esteira contínua: com ela ligada, a Factory anda sozinha do card ready até o pull request, a cada poucos minutos, sem ninguém pedir. Ela dispara as ondas (com revisão automática dos PRs), devolve para ready os cards parados por ambiente (sandbox, Docker, rede, teto do dia, disjuntor), aplica o padrão reversível dos pedidos de decisão vencidos e respeita a pausa do modelo, o disjuntor e os tetos de tokens. O merge continua sendo de uma pessoa, no GitHub. acao: ler (padrão) mostra o estado; ligar e desligar SÓ a pedido explícito da pessoa, com o nome dela; rodar faz um ciclo agora.',
+  inputSchema: z.object({ acao: z.enum(['ler', 'ligar', 'desligar', 'rodar']).optional(), autor: z.string().min(2).max(80).optional().describe('Nome da pessoa que pediu para ligar ou desligar.') }),
+  outputSchema: z.object({ ok: z.boolean(), ligada: z.boolean(), resumo: z.string(), ciclo: z.any().nullable() }),
+  execute: async ({ acao = 'ler', autor }, contexto) => {
+    if (acao === 'ligar' || acao === 'desligar') {
+      const nome = autor ? autorValido(autor) : null
+      if (!nome) return { ok: false, ligada: esteiraLigada(), resumo: 'Quem liga ou desliga a esteira é uma pessoa: informe o nome dela, nunca um papel da Factory.', ciclo: null }
+      ligarEsteira(acao === 'ligar', nome)
+      return { ok: true, ligada: esteiraLigada(), resumo: `${acao === 'ligar' ? 'Esteira ligada' : 'Esteira desligada'} por ${nome}. ${resumoDaEsteira()}`, ciclo: null }
+    }
+    if (acao === 'rodar') {
+      if (!esteiraLigada()) return { ok: false, ligada: false, resumo: resumoDaEsteira(), ciclo: null }
+      const ciclo = await rodarCicloDaEsteira(contexto?.mastra)
+      return { ok: true, ligada: true, resumo: ciclo ? ciclo.nota : 'Um ciclo já está em andamento.', ciclo }
+    }
+    return { ok: true, ligada: esteiraLigada(), resumo: resumoDaEsteira(), ciclo: null }
+  },
+})
+
 export const iniciarOnda = createTool({
   id: 'iniciar-onda',
   description: `Dispara o modo autônomo para 1 a ${MAXIMO_DE_CARDS_POR_ONDA} cards, até ${PARALELISMO_MAXIMO} ao mesmo tempo: cada um ganha sandbox, branch e pull request próprios. Para tarefas que dependem uma da outra (um épico), dê "chave" a cada card e "dependeDe" (a chave do pai, uma só) ao que vem depois: o filho espera o pai, nasce da branch dele e abre um PR em pilha. Se o pai falha, o filho fica bloqueado. Devolve na hora, com o id da execução; o trabalho segue em segundo plano. Não faz merge nem deploy. Acompanhe com statusQuadro e lerLedger.`,
@@ -1186,32 +1254,5 @@ export const iniciarOnda = createTool({
     pulados: z.array(z.object({ id: z.string(), motivo: z.string() })).optional(),
     bloqueados: z.array(z.object({ id: z.string(), motivos: z.array(z.string()) })).optional(),
   }),
-  execute: async (bruto, contexto) => {
-    if ((bruto.cardIds?.length ?? 0) + (bruto.pedidos?.length ?? 0) > MAXIMO_DE_CARDS_POR_ONDA) return { ok: false, runId: null, nota: `Uma onda leva até ${MAXIMO_DE_CARDS_POR_ONDA} cards, somando cardIds e pedidos.` }
-    // Cards por ID viram pedidos sem abrir card novo; o sandbox é conferido antes de gastar qualquer execução.
-    const preparo = await prepararOnda({ cardIds: bruto.cardIds, pedidos: bruto.pedidos, ensaio: bruto.ensaio, repositorio: bruto.repositorio }, { preflight: depsDoPreflight(), custo: { tetos: lerTetos(), gastoDoDia: () => gastoDoDia() } })
-    if (!preparo.ok) return { ok: false, runId: null, nota: preparo.nota, pulados: preparo.pulados, bloqueados: preparo.bloqueados }
-    const entrada = { pedidos: preparo.pedidos as unknown as z.infer<typeof pedidoDaOndaSchema>[], ensaio: bruto.ensaio, revisar: bruto.revisar }
-    // Erro de chave ou de dependência volta agora, para o agente corrigir, e não depois de a onda já ter começado.
-    try {
-      validarOnda(entrada.pedidos.map((p) => ({ chave: p.chave ?? null, dependeDe: p.dependeDe ?? null })))
-    } catch (erro) {
-      return { ok: false, runId: null, nota: erro instanceof Error ? erro.message : 'Onda inválida.' }
-    }
-    const fluxo = contexto?.mastra?.getWorkflow('onda')
-    if (!fluxo) return { ok: false, runId: null, nota: 'O workflow onda não está registrado neste servidor.' }
-    const execucao = await fluxo.createRun()
-    const { runId } = await execucao.startAsync({ inputData: entrada })
-    const simultaneos = Math.min(paralelismoConfigurado(), entrada.pedidos.length)
-    const empilhados = entrada.pedidos.filter((p) => p.dependeDe).length
-    return {
-      ok: true,
-      runId,
-      onda: preparo.onda,
-      iniciados: entrada.pedidos.map((p) => p.cardId ?? p.titulo),
-      pulados: preparo.pulados,
-      bloqueados: preparo.bloqueados,
-      nota: `${preparo.pulados.length || preparo.bloqueados.length ? `${preparo.nota} ` : ''}Onda${preparo.onda ? ` ${preparo.onda}` : ''} iniciada com ${entrada.pedidos.length} card(s), ${simultaneos} por vez${entrada.ensaio ? ' (ensaio)' : ''}${entrada.revisar && !entrada.ensaio ? ', com revisão automática dos PRs' : ''}${empilhados ? `, ${empilhados} deles empilhado(s) sobre outro (PRs em pilha: o merge segue de baixo para cima)` : ''}. Execução ${runId} em Workflows → onda. Cada card termina em pull request aguardando revisão humana.`,
-    }
-  },
+  execute: async (bruto, contexto) => dispararOnda(contexto?.mastra, bruto),
 })
