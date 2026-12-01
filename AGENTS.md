@@ -53,7 +53,7 @@ npm audit --omit=dev
 ```
 
 - `npm run check` roda o typecheck e todos os `check*.ts`. Teste novo entra num `check-*.ts` e na lista do `check` (o `check-extras.ts` confere a lista).
-- Rode o e2e de produção **depois** do de dev, sem os dois juntos: o build falha se começar enquanto o servidor de dev ainda fecha.
+- Rode o e2e de produção **depois** do de dev, quando o processo `mastra dev` já tiver saído: o build se recusa a rodar com ele vivo.
 - Não marque como pronto o que não rodou. Diga o que não foi verificado.
 
 ## Convenções de código
@@ -82,7 +82,8 @@ npm audit --omit=dev
 ## Aprendizados
 
 - 2026-12-01: a imagem do sandbox some da VPS por um cron de `docker image prune -af` (`/etc/cron.d/docker-image-prune`). A âncora (`deploy/ancorar-sandbox.sh`) a protege.
-- 2026-12-01: o build de produção falha se rodar colado ao e2e de dev. Rode os dois separados.
+- 2026-12-01: o `mastra build` se recusa a rodar enquanto um `mastra dev` está vivo no diretório ("A mastra dev server is running"). Depois do e2e de dev, espere o processo sair (`until ! pgrep -f "mastra dev"; do sleep 3; done`) antes do e2e de produção.
 - 2026-12-01: em JS dentro de template literal TS, regex com `\/` perde a barra. Prefira `indexOf`/`startsWith`.
 - 2026-12-01: o GitHub MCP foi aposentado nesta organização. Use `gh api` REST (`/pulls/{n}/ccr/review_threads` para os comentários de revisão).
 - 2026-12-01: o Workspace do Studio ("Habilidades") monta só `/skills` e `/docs`, em leitura. A raiz não entra: tem `.env` e o cofre em `data/`. O `LocalFilesystem` não filtra arquivos, então não monte uma pasta que tenha segredo.
+- 2026-12-01: para isolar memória por pessoa, grave `MASTRA_RESOURCE_ID_KEY` no `requestContext` do Hono (`c.get('requestContext')`) no middleware do servidor. O Mastra cria esse contexto antes do `server.middleware`, prefere esse valor ao do corpo e devolve 403 em conversa de outro `resourceId`. Teste com dois cookies de sessão assinados (`assinar` do `auth.ts`).

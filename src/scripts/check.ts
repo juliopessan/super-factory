@@ -4517,6 +4517,15 @@ assert.equal(
   assert.ok(ag.includes('lerOnda') && ag.includes('N_A') && ag.includes('DECIDIDO') && ag.includes('NOT_RUN'))
   assert.ok(ag.includes('pedirDecisao') && ag.includes('lerDisjuntor') && ag.includes('retomarDisjuntor') && ag.includes('responderDecisao'), 'o Chief conhece pedido de decisão e disjuntor')
   assert.ok(ag.includes('validarPlano') && /branch nova até o pull request/.test(ag) && /APROVADOR/.test(ag) && !ag.includes('receberDemanda'), 'o Chief conhece o fluxo da demanda ao PR (especificar, validar o plano, rodar, aprovador)')
+  // Memória de trabalho: só no Chief, por pessoa (resource), com o modelo que proíbe segredo e guarda.
+  const agentes = await import('../super-factory/agents/factory.ts')
+  const doChief = await agentes.chiefOfStaff.getMemory()
+  assert.equal(doChief!.getMergedThreadConfig().workingMemory?.enabled, true)
+  assert.equal(doChief!.getMergedThreadConfig().workingMemory?.scope, 'resource')
+  assert.deepEqual(Object.keys(await doChief!.listTools()), ['updateWorkingMemory'])
+  assert.deepEqual(Object.keys(await (await agentes.architect.getMemory())!.listTools()), [], 'os outros papéis não têm memória de trabalho')
+  assert.match(agentes.MODELO_DA_MEMORIA_DE_TRABALHO, /Nunca guardar aqui[\s\S]*Segredo[\s\S]*merge, aprovação, deploy, push, segredo e teste desligado continuam sendo da pessoa/)
+  assert.match(ag, /Preferência lembrada NUNCA muda guarda/)
 }
 
 // --- Lote G: teto de custo em tokens (card, onda e dia)

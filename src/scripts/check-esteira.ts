@@ -235,13 +235,42 @@ const semTeto = () => false
   assert.equal(d.abrirPedido({ pergunta: 'Outra?', opcoes: [{ oQue: 'Sim', custo: 'pouco', reversivel: true }], custoDeNaoFazer: 'nada', recomendada: 'A', porque: 'x', padrao: { opcao: 'A', prazoHoras: 0 }, naoMedido: 'x' }).ok, false, 'prazo em horas de 1 a 720')
 }
 
+// ---------- filtro de repositórios: a esteira só toca os escolhidos ----------
+{
+  atualizarEstado((s) => ({ ...s, cards: s.cards.map((x) => (x.coluna !== 'blocked' ? { ...x, coluna: 'review' as const } : x)) }))
+  const fde = novoCard('juliopessan/FDE-OS')
+  const outro = novoCard('acme/widgets')
+  es.ligarEsteira(true, 'Julio Pessan', em(80_000), ['https://github.com/JulioPessan/FDE-OS'])
+  assert.deepEqual(es.repositoriosDaEsteira(lerEstado(), {}), ['juliopessan/fde-os'], 'forma canônica, aceita o endereço do navegador')
+  const r = await es.cicloDaEsteira({ disparar: disparo(), config, tetoDoDiaAtingido: semTeto, agora: em(80_001), env: {} })
+  assert.deepEqual(r.disparos.map((d) => d.repositorio), ['juliopessan/FDE-OS'])
+  assert.equal(coluna(fde), 'build')
+  assert.equal(coluna(outro), 'ready', 'fora do filtro: fica como está')
+  assert.match(es.resumoDaEsteira(lerEstado(), {}), /só em juliopessan\/fde-os/)
+  // desligar e religar sem lista mantém o filtro; lista vazia volta para todos
+  es.ligarEsteira(false, 'Julio Pessan', em(80_002))
+  es.ligarEsteira(true, 'Julio Pessan', em(80_003))
+  assert.deepEqual(es.repositoriosDaEsteira(lerEstado(), {}), ['juliopessan/fde-os'])
+  es.ligarEsteira(true, 'Julio Pessan', em(80_004), [])
+  assert.equal(es.repositoriosDaEsteira(lerEstado(), {}), null)
+  // "todos", escolhido no chat, vale mais que o filtro do .env
+  assert.equal(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a, acme/b' }), null, 'limpar o filtro no chat prevalece sobre o .env')
+  es.ligarEsteira(false, 'Julio Pessan', em(80_004))
+  es.ligarEsteira(true, 'Julio Pessan', em(80_004))
+  assert.equal(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a' }), null, 'desligar e religar mantém a escolha "todos"')
+  // o .env vale quando ninguém escolheu no chat
+  atualizarEstado((s) => ({ ...s, esteira: { ...es.estadoDaEsteira(s), repositorios: null } }))
+  assert.deepEqual(es.repositoriosDaEsteira(lerEstado(), { SUPER_FACTORY_ESTEIRA_REPOSITORIOS: 'acme/a, acme/b' }), ['acme/a', 'acme/b'])
+  es.ligarEsteira(true, 'Ana', em(80_005))
+}
+
 // ---------- o estado guarda a esteira ----------
 {
   const e = es.estadoDaEsteira(lerEstado())
   assert.equal(e.ligada, true)
   assert.equal(e.alteradaPor, 'Ana')
   assert.ok(e.ultimoCiclo)
-  assert.match(es.resumoDaEsteira(lerEstado(), {}), /^Esteira ligada \(por Ana\): a cada 2 min, até 3 execução/)
+  assert.match(es.resumoDaEsteira(lerEstado(), {}), /^Esteira ligada \(por Ana\), em todos os repositórios do quadro: a cada 2 min, até 3 execução/)
 }
 
 fs.rmSync(diretorio, { recursive: true, force: true })
