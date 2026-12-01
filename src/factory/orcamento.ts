@@ -32,7 +32,17 @@ export function lerNumstat(texto: string): ArquivoMedido[] {
 
 const tamanho = (a: ArquivoMedido) => a.adicoes + a.remocoes
 
-export function avaliarOrcamento(arquivos: ArquivoMedido[], orcamento: Orcamento): AvaliacaoDoOrcamento {
+// Lockfile é gerado pela ferramenta (npm, pnpm, yarn, uv, poetry, cargo, go): ninguém o revisa linha a linha.
+// Acrescentar uma dependência regenera milhares de linhas, e contá-las faria um PR de 180 linhas parecer de 5.600.
+const LOCKFILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|uv\.lock|poetry\.lock|Pipfile\.lock|pdm\.lock|Cargo\.lock|go\.sum|composer\.lock|Gemfile\.lock|packages\.lock\.json)$/
+
+export function ehLockfile(caminho: string): boolean {
+  return LOCKFILE.test(caminho)
+}
+
+/** Mede o PR sem os lockfiles: só o que uma pessoa de fato revisa conta no orçamento. */
+export function avaliarOrcamento(todos: ArquivoMedido[], orcamento: Orcamento): AvaliacaoDoOrcamento {
+  const arquivos = todos.filter((a) => !ehLockfile(a.caminho))
   const linhas = arquivos.reduce((n, a) => n + tamanho(a), 0)
   const motivos: string[] = []
   if (orcamento.linhas > 0 && linhas > orcamento.linhas) motivos.push(`${linhas} linhas mudadas (orçamento: ${orcamento.linhas})`)
@@ -99,8 +109,10 @@ export function propostaDeDivisao(arquivos: ArquivoMedido[], orcamento: Orcament
 export function textoDoOrcamento(arquivos: ArquivoMedido[], orcamento: Orcamento): string[] {
   const av = avaliarOrcamento(arquivos, orcamento)
   if (!av.estourou) return []
-  const divisao = propostaDeDivisao(arquivos, orcamento)
-  const cabecalho = `PR maior que o orçamento: ${av.motivos.join('; ')}. PR pequeno se revisa de verdade.`
+  // A divisão também ignora os lockfiles: eles acompanham o PR que mexe nas dependências, não contam no tamanho.
+  const divisao = propostaDeDivisao(arquivos.filter((a) => !ehLockfile(a.caminho)), orcamento)
+  const lock = arquivos.filter((a) => ehLockfile(a.caminho))
+  const cabecalho = `PR maior que o orçamento: ${av.motivos.join('; ')}${lock.length ? ` (sem contar ${lock.map((a) => a.caminho).join(', ')}, que é gerado)` : ''}. PR pequeno se revisa de verdade.`
   if (divisao.length < 2) return [`${cabecalho} Não achei um corte natural: considere pedir ao card uma mudança menor.`]
   const linhas = divisao.slice(0, 8).map((p, i) => `${i + 1}. ${p.titulo} (${p.arquivos.length} arquivo(s), ${p.linhas} linhas)`)
   return [`${cabecalho} Sugestão de divisão em ${divisao.length} PRs empilhados, do de baixo para o de cima:\n${linhas.map((l) => `  ${l}`).join('\n')}${divisao.length > 8 ? '\n  …' : ''}`]

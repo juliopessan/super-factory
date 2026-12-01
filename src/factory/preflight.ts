@@ -5,7 +5,7 @@ import { compararVersoes } from './projeto-pasta.ts'
 import { ErroDeImagemAusente, IMAGEM_AUSENTE } from './sandbox.ts'
 import type { Executor } from './sandbox.ts'
 
-export const FERRAMENTAS = ['git', 'node', 'npm', 'python3', 'pip', 'go', 'dotnet'] as const
+export const FERRAMENTAS = ['git', 'node', 'npm', 'python3', 'pip', 'uv', 'go', 'dotnet'] as const
 export type Ferramenta = (typeof FERRAMENTAS)[number]
 export type FerramentasDoSandbox = Record<Ferramenta, boolean>
 
@@ -28,13 +28,15 @@ export async function versaoDoPythonNoSandbox(executor: Executor): Promise<strin
 export type Exigencia = { pilha: string; precisa: Ferramenta[]; porque: string }
 
 /** O que o repositório pede, pelos arquivos da raiz. Só raiz: é o que o modo autônomo também lê. */
-export function exigenciasDosArquivos(arquivos: string[]): Exigencia[] {
+export function exigenciasDosArquivos(arquivos: string[], usaUv = false): Exigencia[] {
   const tem = (re: RegExp) => arquivos.find((a) => re.test(a))
   const saida: Exigencia[] = [{ pilha: 'git', precisa: ['git'], porque: 'clonar e enviar a branch' }]
   const node = tem(/^package\.json$/)
   if (node) saida.push({ pilha: 'Node', precisa: ['node', 'npm'], porque: `${node} pede instalar dependências` })
   const py = tem(/^(requirements[^/]*\.txt|pyproject\.toml|setup\.py|Pipfile)$/)
   if (py) saida.push({ pilha: 'Python', precisa: ['python3', 'pip'], porque: `${py} pede pip install` })
+  // uv (Astral): projeto com uv.lock, ou com script que chama uv, só instala e testa com ele.
+  if (usaUv) saida.push({ pilha: 'uv', precisa: ['uv'], porque: 'o projeto usa uv (uv.lock ou script com uv run)' })
   const go = tem(/^go\.mod$/)
   if (go) saida.push({ pilha: 'Go', precisa: ['go'], porque: `${go} pede o toolchain Go` })
   const dn = tem(/\.(sln|csproj)$/)
@@ -45,6 +47,7 @@ export function exigenciasDosArquivos(arquivos: string[]): Exigencia[] {
 const CONSERTO: Partial<Record<Ferramenta, string>> = {
   python3: 'rode sudo bash /opt/super-factory/deploy/construir-sandbox.sh (a imagem traz Python 3 e pip)',
   pip: 'rode sudo bash /opt/super-factory/deploy/construir-sandbox.sh (a imagem traz Python 3 e pip)',
+  uv: 'rode sudo bash /opt/super-factory/deploy/construir-sandbox.sh (a imagem traz o uv)',
   go: 'use uma imagem de sandbox com Go (SUPER_FACTORY_SANDBOX_IMAGE)',
   dotnet: 'use uma imagem de sandbox com o SDK .NET (SUPER_FACTORY_SANDBOX_IMAGE)',
   node: 'use uma imagem de sandbox com Node (SUPER_FACTORY_SANDBOX_IMAGE)',
@@ -64,7 +67,7 @@ export function bloqueiosDoSandbox(ferramentas: FerramentasDoSandbox, exigencias
 }
 
 /** O que o repositório tem: os arquivos da pasta do projeto (raiz ou uma subpasta) e o piso de Python que ele declara. */
-export type ProjetoLido = { arquivos: string[]; pasta: string; pythonMinimo: string | null }
+export type ProjetoLido = { arquivos: string[]; pasta: string; pythonMinimo: string | null; /** uv.lock em algum lugar do repositório (até uma subpasta) ou script do package.json que chama uv. */ usaUv?: boolean }
 
 export type DepsDoPreflight = {
   ferramentas: () => Promise<FerramentasDoSandbox>
@@ -98,7 +101,7 @@ export async function preValidarSandbox(card: { repositorio: string; branchBase:
     ? await deps.projeto(card.repositorio, card.branchBase).catch(() => null)
     : await deps.arquivosDaRaiz(card.repositorio, card.branchBase).then((a) => (a ? { arquivos: a, pasta: '', pythonMinimo: null } : null)).catch(() => null)
   if (!projeto) return { resultado: 'NOT_RUN', motivos: ['Não consegui ler o repositório para saber o que ele pede.'], ferramentas, pilhas: [] }
-  const exigencias = exigenciasDosArquivos(projeto.arquivos)
+  const exigencias = exigenciasDosArquivos(projeto.arquivos, Boolean(projeto.usaUv))
   const motivos = bloqueiosDoSandbox(ferramentas, exigencias, deps.imagem)
   // Python: ter o python3 não basta, a versão precisa servir (requires-python do projeto).
   if (projeto.pythonMinimo && exigencias.some((e) => e.pilha === 'Python') && ferramentas.python3 && deps.versaoDoPython) {

@@ -185,6 +185,14 @@ async function detectarProjeto(executor: Executor, arquivos: string[], sh: (coma
   if (tem('pyproject.toml') || tem('requirements.txt')) {
     // Com requirements.txt, instala o que o projeto lista (e o de teste, se houver). Só com pyproject, instala o projeto
     // com o extra "dev" quando ele existe: é onde costumam estar pytest e ruff.
+    // uv.lock: o projeto é gerido pelo uv. Instala exatamente o que está travado e roda tudo pelo ambiente dele.
+    if (tem('uv.lock')) {
+      const sinaisUv = await executor.executar(sh("{ grep -qiE 'pytest' pyproject.toml uv.lock 2>/dev/null && echo pytest; } || true"))
+      const ruffUv = await executor.executar(sh("{ grep -qiE 'ruff' pyproject.toml 2>/dev/null || [ -f ruff.toml ] || [ -f .ruff.toml ]; } && echo ruff || true"))
+      const extrasUv = ruffUv.saida.includes('ruff') ? comPasta([{ nome: 'lint', comando: 'uv run --locked ruff check' }]) : undefined
+      const pytestUv = sinaisUv.saida.includes('pytest')
+      return { instalar: sh('uv sync --locked'), verificar: sh(pytestUv ? 'uv run --locked pytest -q' : 'uv run --locked python -m unittest discover'), origem: `Python (uv, ${pytestUv ? 'pytest' : 'unittest'})`, ...(extrasUv ? { extras: extrasUv } : {}) }
+    }
     let instalar: string
     if (tem('requirements.txt')) instalar = `pip install -r requirements.txt${['requirements-dev.txt', 'requirements-test.txt'].filter(tem).map((r) => ` -r ${r}`).join('')}`
     else {

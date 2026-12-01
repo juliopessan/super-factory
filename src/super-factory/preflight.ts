@@ -47,7 +47,23 @@ export async function lerProjetoDoGithub(repositorio: string, branch: string, de
     const arq = await lerArquivoGithub(repositorio, branch, pasta ? `${pasta}/pyproject.toml` : 'pyproject.toml', deps)
     if (arq.ok) pythonMinimo = versaoMinimaDoPython(arq.conteudo)
   }
-  return { arquivos, pasta, pythonMinimo }
+  // uv: lockfile em qualquer lugar até uma subpasta, ou um script do package.json da pasta escolhida que o chama.
+  let usaUv = caminhos.some((c) => c.split('/').length <= 2 && c.split('/').pop() === 'uv.lock')
+  if (!usaUv && arquivos.includes('package.json')) {
+    const arq = await lerArquivoGithub(repositorio, branch, pasta ? `${pasta}/package.json` : 'package.json', deps)
+    if (arq.ok) usaUv = scriptsChamamUv(arq.conteudo)
+  }
+  return { arquivos, pasta, pythonMinimo, usaUv }
+}
+
+/** Algum script do package.json chama o uv ("uv run …", "uv sync")? */
+export function scriptsChamamUv(packageJson: string): boolean {
+  try {
+    const scripts = (JSON.parse(packageJson) as { scripts?: Record<string, unknown> }).scripts ?? {}
+    return Object.values(scripts).some((v) => typeof v === 'string' && /(^|[\s;&|(])uv\s+(run|sync|pip|tool)\b/.test(v))
+  } catch {
+    return false
+  }
 }
 
 export function depsDoPreflight(): DepsDoPreflight {
