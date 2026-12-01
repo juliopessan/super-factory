@@ -20,6 +20,7 @@ O merge é sempre de uma pessoa, no GitHub.
 | --- | --- |
 | ver se está ligada e o último ciclo | `esteira` (ler) |
 | ligar ou desligar | `esteira` com `ligar`/`desligar` e o **nome da pessoa**, só a pedido dela |
+| só alguns repositórios | `esteira` com `filtrar` (ou `ligar`) e `repositorios: ["owner/repo"]`; os outros ficam como estão. Lista vazia volta para todos |
 | rodar um ciclo agora | `esteira` com `rodar` |
 | ver a onda e o que espera uma pessoa | `lerOnda` |
 | ver o modelo em pausa (limite do provedor) | `pausaDoModelo`; liberar antes só a pedido da pessoa |

@@ -31,6 +31,8 @@ export type EstadoDaEsteira = {
   esperas: Record<string, { n: number; ate: string; motivo: string }>
   /** Cards que a esteira já mandou para uma onda e ainda esperam vaga em ready: ocupam vaga até começar ou desistir. */
   admitidos?: Record<string, { em: string; repositorio: string }>
+  /** Só estes repositórios (owner/repo, forma canônica). null ou vazio: todos. Os outros ficam como estão, sem a esteira tocar. */
+  repositorios?: string[] | null
 }
 
 export const ESTADO_INICIAL: EstadoDaEsteira = { ligada: null, alteradaPor: null, alteradaEm: null, ultimoCiclo: null, ultimaNota: null, devolvidos: {}, esperas: {} }
@@ -55,13 +57,31 @@ export function esteiraLigada(estado: FabricaEstado = lerEstado(), env: Record<s
   return e.ligada ?? /^(sim|1|true|ligada)$/i.test(env.SUPER_FACTORY_ESTEIRA?.trim() ?? '')
 }
 
-export function ligarEsteira(ligada: boolean, por: string, agora: Date = new Date()): EstadoDaEsteira {
+/**
+ * Liga ou desliga, em nome de uma pessoa. repositorios: undefined mantém o filtro atual; [] tira o filtro (todos);
+ * uma lista restringe a esteira a esses repositórios.
+ */
+export function ligarEsteira(ligada: boolean, por: string, agora: Date = new Date(), repositorios?: string[]): EstadoDaEsteira {
   let saida = ESTADO_INICIAL
   atualizarEstado((e) => {
-    saida = { ...estadoDaEsteira(e), ligada, alteradaPor: por.slice(0, 60), alteradaEm: agora.toISOString() }
+    const atual = estadoDaEsteira(e)
+    const filtro = repositorios === undefined ? (atual.repositorios ?? null) : repositorios.length ? [...new Set(repositorios.map(chaveDoRepositorio))] : null
+    saida = { ...atual, ligada, alteradaPor: por.slice(0, 60), alteradaEm: agora.toISOString(), repositorios: filtro }
     return { ...e, esteira: saida }
   })
   return saida
+}
+
+/** Os repositórios que a esteira atende: o que a pessoa escolheu no chat, senão SUPER_FACTORY_ESTEIRA_REPOSITORIOS, senão todos (null). */
+export function repositoriosDaEsteira(estado: FabricaEstado = lerEstado(), env: Record<string, string | undefined> = process.env): string[] | null {
+  const doChat = estadoDaEsteira(estado).repositorios
+  if (doChat?.length) return doChat
+  const doEnv = (env.SUPER_FACTORY_ESTEIRA_REPOSITORIOS ?? '').split(/[,\s]+/).map((r) => r.trim()).filter(Boolean).map(chaveDoRepositorio)
+  return doEnv.length ? doEnv : null
+}
+
+function atende(filtro: string[] | null, repositorio: string): boolean {
+  return !filtro || filtro.includes(chaveDoRepositorio(repositorio))
 }
 
 // Paradas que são do ambiente, e não do card: voltam a valer quando o ambiente se acerta.
@@ -141,7 +161,8 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
   // 3. Devolve para ready o que parou por ambiente, com espera crescente.
   let estado = lerEstado()
   const memoria = estadoDaEsteira(estado)
-  for (const card of estado.cards.filter((c) => c.coluna === 'blocked')) {
+  const filtro = repositoriosDaEsteira(estado, deps.env)
+  for (const card of estado.cards.filter((c) => c.coluna === 'blocked' && atende(filtro, c.repositorio))) {
     const motivo = lerCardCompleto(card.id, estado)?.execucao?.motivo ?? null
     if (!paradaDeAmbiente(motivo) || jaEntregou(estado, card.id)) continue
     const antes = memoria.devolvidos[card.id]
@@ -166,7 +187,8 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
   resumo.emAndamento = ocupados(estado, agora)
   let vagas = config.simultaneos - resumo.emAndamento
   if (vagas <= 0) return fechar(`${resumo.emAndamento} execução(ões) em andamento: sem vaga neste ciclo.`)
-  const prontos = estado.cards.filter((c) => c.coluna === 'ready').sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
+  // Repositório fora do filtro: a esteira não toca (nem dispara, nem devolve). Os cards dele ficam como estão.
+  const prontos = estado.cards.filter((c) => c.coluna === 'ready' && atende(filtro, c.repositorio)).sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
   const repos = [...new Map(prontos.map((c) => [chaveDoRepositorio(c.repositorio), c.repositorio])).entries()]
   for (const [chave, repositorio] of repos) {
     if (vagas <= 0) break
@@ -212,5 +234,6 @@ export function resumoDaEsteira(estado: FabricaEstado = lerEstado(), env: Record
   const config = lerConfigDaEsteira(env)
   if (!esteiraLigada(estado, env)) return 'Esteira desligada: os cards só começam quando alguém pede (iniciarOnda). Ligue com a ferramenta esteira, a pedido da pessoa.'
   const esperas = Object.entries(e.esperas).filter(([, v]) => Date.parse(v.ate) > Date.now())
-  return `Esteira ligada${e.alteradaPor ? ` (por ${e.alteradaPor})` : ''}: a cada ${config.intervaloMin} min, até ${config.simultaneos} execução(ões) ao mesmo tempo, do ready ao PR. Só o merge é de uma pessoa.${e.ultimoCiclo ? ` Último ciclo ${e.ultimoCiclo.slice(0, 16).replace('T', ' ')} UTC: ${e.ultimaNota ?? ''}` : ''}${esperas.length ? ` Em espera: ${esperas.map(([r, v]) => `${r} até ${v.ate.slice(11, 16)} UTC (${v.motivo.slice(0, 80)})`).join('; ')}.` : ''}`
+  const filtro = repositoriosDaEsteira(estado, env)
+  return `Esteira ligada${e.alteradaPor ? ` (por ${e.alteradaPor})` : ''}${filtro ? `, só em ${filtro.join(', ')}` : ', em todos os repositórios do quadro'}: a cada ${config.intervaloMin} min, até ${config.simultaneos} execução(ões) ao mesmo tempo, do ready ao PR. Só o merge é de uma pessoa.${e.ultimoCiclo ? ` Último ciclo ${e.ultimoCiclo.slice(0, 16).replace('T', ' ')} UTC: ${e.ultimaNota ?? ''}` : ''}${esperas.length ? ` Em espera: ${esperas.map(([r, v]) => `${r} até ${v.ate.slice(11, 16)} UTC (${v.motivo.slice(0, 80)})`).join('; ')}.` : ''}`
 }

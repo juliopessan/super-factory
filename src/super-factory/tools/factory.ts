@@ -1216,15 +1216,20 @@ export async function rodarCicloDaEsteira(mastra: unknown): Promise<ResumoDoCicl
 
 export const esteira = createTool({
   id: 'esteira',
-  description: 'Esteira contínua: com ela ligada, a Factory anda sozinha do card ready até o pull request, a cada poucos minutos, sem ninguém pedir. Ela dispara as ondas (com revisão automática dos PRs), devolve para ready os cards parados por ambiente (sandbox, Docker, rede, teto do dia, disjuntor), aplica o padrão reversível dos pedidos de decisão vencidos e respeita a pausa do modelo, o disjuntor e os tetos de tokens. O merge continua sendo de uma pessoa, no GitHub. acao: ler (padrão) mostra o estado; ligar e desligar SÓ a pedido explícito da pessoa, com o nome dela; rodar faz um ciclo agora.',
-  inputSchema: z.object({ acao: z.enum(['ler', 'ligar', 'desligar', 'rodar']).optional(), autor: z.string().min(2).max(80).optional().describe('Nome da pessoa que pediu para ligar ou desligar.') }),
+  description: 'Esteira contínua: com ela ligada, a Factory anda sozinha do card ready até o pull request, a cada poucos minutos, sem ninguém pedir. Ela dispara as ondas (com revisão automática dos PRs), devolve para ready os cards parados por ambiente (sandbox, Docker, rede, teto do dia, disjuntor), aplica o padrão reversível dos pedidos de decisão vencidos e respeita a pausa do modelo, o disjuntor e os tetos de tokens. O merge continua sendo de uma pessoa, no GitHub. acao: ler (padrão) mostra o estado; ligar, desligar e filtrar SÓ a pedido explícito da pessoa, com o nome dela; repositorios (em ligar ou filtrar) restringe a esteira a esses repositórios, e os outros ficam como estão; rodar faz um ciclo agora.',
+  inputSchema: z.object({
+    acao: z.enum(['ler', 'ligar', 'desligar', 'rodar', 'filtrar']).optional(),
+    autor: z.string().min(2).max(80).optional().describe('Nome da pessoa que pediu para ligar, desligar ou filtrar.'),
+    repositorios: z.array(z.string().min(3).max(140)).max(20).optional().describe('Com ligar ou filtrar: só estes repositórios (owner/repo); os outros ficam como estão. Lista vazia em filtrar: todos de novo. Sem a lista, ligar mantém o filtro atual.'),
+  }),
   outputSchema: z.object({ ok: z.boolean(), ligada: z.boolean(), resumo: z.string(), ciclo: z.any().nullable() }),
-  execute: async ({ acao = 'ler', autor }, contexto) => {
-    if (acao === 'ligar' || acao === 'desligar') {
+  execute: async ({ acao = 'ler', autor, repositorios }, contexto) => {
+    if (acao === 'ligar' || acao === 'desligar' || acao === 'filtrar') {
       const nome = autor ? autorValido(autor) : null
-      if (!nome) return { ok: false, ligada: esteiraLigada(), resumo: 'Quem liga ou desliga a esteira é uma pessoa: informe o nome dela, nunca um papel da Factory.', ciclo: null }
-      ligarEsteira(acao === 'ligar', nome)
-      return { ok: true, ligada: esteiraLigada(), resumo: `${acao === 'ligar' ? 'Esteira ligada' : 'Esteira desligada'} por ${nome}. ${resumoDaEsteira()}`, ciclo: null }
+      if (!nome) return { ok: false, ligada: esteiraLigada(), resumo: 'Quem liga, desliga ou filtra a esteira é uma pessoa: informe o nome dela, nunca um papel da Factory.', ciclo: null }
+      if (acao === 'filtrar' && repositorios === undefined) return { ok: false, ligada: esteiraLigada(), resumo: 'Diga os repositórios (owner/repo), ou uma lista vazia para voltar a todos.', ciclo: null }
+      ligarEsteira(acao === 'filtrar' ? esteiraLigada() : acao === 'ligar', nome, new Date(), acao === 'desligar' ? undefined : repositorios)
+      return { ok: true, ligada: esteiraLigada(), resumo: `${acao === 'ligar' ? 'Esteira ligada' : acao === 'desligar' ? 'Esteira desligada' : 'Filtro da esteira trocado'} por ${nome}. ${resumoDaEsteira()}`, ciclo: null }
     }
     if (acao === 'rodar') {
       if (!esteiraLigada()) return { ok: false, ligada: false, resumo: resumoDaEsteira(), ciclo: null }
