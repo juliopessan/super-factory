@@ -1,6 +1,6 @@
 # Imagem do sandbox dos cards: o container descartável onde o construtor escreve o código e os testes rodam.
 # A imagem da Factory em si (deploy/Dockerfile) é outra. Esta traz o que os repositórios dos clientes costumam pedir:
-# Node (já vem), git, Python 3 com pip e venv, e o comando "python". FFmpeg é opcional (--build-arg COM_FFMPEG=1).
+# Node (já vem), git, Python 3 com pip e venv, o comando "python" e o uv. FFmpeg é opcional (--build-arg COM_FFMPEG=1).
 #
 # Construir e ligar: sudo bash /opt/super-factory/deploy/construir-sandbox.sh [--python 3.13]
 #
@@ -37,5 +37,11 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_INPUT=1 \
     PYTHONDONTWRITEBYTECODE=1
+
+# uv (Astral): muitos projetos Python travam as dependências em uv.lock e testam com "uv run". Sem ele, o card falha
+# com "uv: command not found" e a Factory reportaria critérios FAIL que nada têm a ver com o código.
+# UV_LINK_MODE=copy: o cache e o projeto ficam em sistemas de arquivos diferentes no container.
+RUN pip install --no-cache-dir uv
+ENV UV_LINK_MODE=copy
 
 WORKDIR /workspace

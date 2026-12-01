@@ -86,6 +86,7 @@ Settings → Chaves e acessos: `ANTHROPIC_API_KEY` (ou `SUPER_FACTORY_BUILDER_MO
 | BLOCKED: imagem do sandbox não existe | Imagem apagada ou nunca construída | Passo 1 |
 | BLOCKED: imagem do sandbox não existe, **mas `docker image ls` na VPS mostra a imagem** | A Factory não está enxergando o mesmo Docker do host (socket não montado no container, ou outro daemon), ou o nome no `.env` difere do da imagem | Veja "Diagnóstico: a imagem existe e a Factory não a vê" abaixo |
 | BLOCKED: o projeto exige Python >= X | Imagem com Python mais antigo | `construir-sandbox.sh --python X` |
+| BLOCKED: o sandbox não tem `uv` | Imagem construída antes do suporte a uv | `sudo bash /opt/super-factory/deploy/construir-sandbox.sh` (a imagem nova traz o uv) |
 | "Parou em Receber o pedido" com `ANTHROPIC_API_KEY` | Sem chave do construtor | Passo 5 |
 | Disjuntor aberto em `owner/repo` | 3 execuções seguidas paradas (ou 5 na hora) | Leia o motivo de cada parada (`lerCard`), resolva a causa e só então `retomarDisjuntor`, com o seu nome |
 | Teto de tokens atingido | O card gastou o que o passo 2 permite | A mensagem diz qual variável subir; `0` desliga o teto |

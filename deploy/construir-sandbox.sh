@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Constrói a imagem do sandbox dos cards (com Python e pip) e liga a Factory a ela.
+# Constrói a imagem do sandbox dos cards (com Python, pip e uv) e liga a Factory a ela.
 #   sudo bash /opt/super-factory/deploy/construir-sandbox.sh [--com-ffmpeg] [--com-browser] [--python 3.13]
-# Faz: constrói a imagem, confere que python3, pip e git funcionam dentro dela, cria a âncora
+# Faz: constrói a imagem, confere que python3, pip, uv e git funcionam dentro dela, cria a âncora
 # que protege a imagem de limpezas automáticas (deploy/ancorar-sandbox.sh), grava
 # SUPER_FACTORY_SANDBOX_IMAGE no .env (com cópia do anterior) e recria o container da Factory.
 # Não mexe em nenhum outro projeto da VPS.
@@ -33,12 +33,12 @@ cd "$PASTA"
 [ -f .env ] || { echo "✗ Não achei $PASTA/.env"; exit 1; }
 [ -f deploy/sandbox.Dockerfile ] || { echo "✗ Não achei deploy/sandbox.Dockerfile. Rode antes: sudo bash $PASTA/deploy/atualizar.sh"; exit 1; }
 
-echo "→ Construindo $IMAGEM (Python 3 + pip$([ "$COM_FFMPEG" = 1 ] && echo ' + FFmpeg')$([ "$COM_BROWSER" = 1 ] && echo ' + navegador'))…"
+echo "→ Construindo $IMAGEM (Python 3 + pip + uv$([ "$COM_FFMPEG" = 1 ] && echo ' + FFmpeg')$([ "$COM_BROWSER" = 1 ] && echo ' + navegador'))…"
 docker build -f deploy/sandbox.Dockerfile --build-arg "COM_FFMPEG=$COM_FFMPEG" --build-arg "COM_BROWSER=$COM_BROWSER" --build-arg "PYTHON_VERSION=${PYTHON_NOVO:-3.13}" --build-arg "USAR_PYTHON_NOVO=$([ -n "$PYTHON_NOVO" ] && echo 1 || echo 0)" -t "$IMAGEM" deploy
 
 echo "→ Conferindo a imagem por dentro…"
-SAIDA="$(docker run --rm "$IMAGEM" bash -lc 'python3 --version && python --version && pip --version && git --version && node --version')" \
-  || { echo "✗ A imagem foi construída, mas um destes falhou: python3, python, pip, git, node."; exit 1; }
+SAIDA="$(docker run --rm "$IMAGEM" bash -lc 'python3 --version && python --version && pip --version && uv --version && git --version && node --version')" \
+  || { echo "✗ A imagem foi construída, mas um destes falhou: python3, python, pip, uv, git, node."; exit 1; }
 echo "$SAIDA" | sed 's/^/   /'
 if [ -n "$PYTHON_NOVO" ]; then
   echo "$SAIDA" | grep -q "Python $PYTHON_NOVO" || { echo "✗ A imagem foi construída, mas o python3 dela não é o $PYTHON_NOVO."; exit 1; }

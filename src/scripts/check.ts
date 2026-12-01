@@ -4287,14 +4287,14 @@ assert.equal(
     // pré-validação do sandbox
     assert.deepEqual(pre.exigenciasDosArquivos(['README.md', 'requirements.txt', 'src']).map((e) => e.pilha), ['git', 'Python'])
     assert.deepEqual(pre.exigenciasDosArquivos(['package.json', 'go.mod', 'App.sln']).map((e) => e.pilha), ['git', 'Node', 'Go', '.NET'])
-    const tudo = { git: true, node: true, npm: true, python3: true, pip: true, go: true, dotnet: true }
+    const tudo = { git: true, node: true, npm: true, python3: true, pip: true, uv: true, go: true, dotnet: true }
     assert.deepEqual(pre.bloqueiosDoSandbox(tudo, pre.exigenciasDosArquivos(['requirements.txt']), 'img'), [])
     const semPip = { ...tudo, pip: false }
     const bloq = pre.bloqueiosDoSandbox(semPip, pre.exigenciasDosArquivos(['requirements.txt']), 'node:22-bookworm')
     assert.match(bloq[0] ?? '', /não tem pip, e este repositório precisa \(requirements\.txt pede pip install\)\. Conserto: rode sudo bash \/opt\/super-factory\/deploy\/construir-sandbox\.sh/)
-    const lidas = await pre.inspecionarSandbox(criarExecutorFalso(() => ({ saida: 'git=1\nnode=1\nnpm=1\npython3=0\npip=0\ngo=0\ndotnet=1\nlixo' })))
+    const lidas = await pre.inspecionarSandbox(criarExecutorFalso(() => ({ saida: 'git=1\nnode=1\nnpm=1\npython3=0\npip=0\nuv=0\ngo=0\ndotnet=1\nlixo' })))
     // a imagem pura não tem a pasta do repositório: a inspeção roda em /workspace
-    const execIns = criarExecutorFalso(() => ({ saida: 'git=1\nnode=1\nnpm=1\npython3=1\npip=1\ngo=0\ndotnet=0' }))
+    const execIns = criarExecutorFalso(() => ({ saida: 'git=1\nnode=1\nnpm=1\npython3=1\npip=1\nuv=1\ngo=0\ndotnet=0' }))
     await pre.inspecionarSandbox(execIns)
     await pre.versaoDoPythonNoSandbox(execIns)
     assert.deepEqual(execIns.cwds, ['/workspace', '/workspace'], 'sem repositório clonado, o cwd padrão não existe: usa /workspace')
@@ -4503,7 +4503,7 @@ assert.equal(
     st.gravarEstado({ seq: 10, cards: [card('C-1', { titulo: 'Um' }), card('C-2', { titulo: 'Dois' }), card('C-3', { titulo: 'Outro assunto', onda: 5, coluna: 'review' })], runs: {}, ledger: [] } as unknown as Parameters<typeof st.gravarEstado>[0])
     const plano = ca.planejarOndaDeCards({ limite: 2, reservar: true })
     assert.equal(plano.onda, 6)
-    const prep = await po.prepararOnda({ cardIds: plano.cardIds }, { preflight: { imagem: 'i', ferramentas: async () => ({ git: true, node: true, npm: true, python3: true, pip: true, go: true, dotnet: true }), arquivosDaRaiz: async () => ['package.json'] } })
+    const prep = await po.prepararOnda({ cardIds: plano.cardIds }, { preflight: { imagem: 'i', ferramentas: async () => ({ git: true, node: true, npm: true, python3: true, pip: true, uv: true, go: true, dotnet: true }), arquivosDaRaiz: async () => ['package.json'] } })
     assert.equal(prep.onda, 6, 'iniciar mantém a onda que o planejamento reservou')
     assert.equal(st.lerEstado().cards.filter((c) => c.onda === 6).length, 2)
     const prep2 = await po.prepararOnda({ pedidos: [{ titulo: 'Novo pedido', descricao: 'Descrição longa o bastante.', criterios: 'Critério aqui', provedor: 'github', repositorio: 'acme/pedidos' }], ensaio: true }, {})
@@ -4742,7 +4742,7 @@ assert.equal(
   assert.match(dica ?? '', /O projeto pede Python >=3\.13 e o sandbox tem 3\.11\.2[\s\S]*construir-sandbox\.sh --python 3\.13/)
 
   // preflight: ter python3 não basta, a versão precisa servir
-  const tudo = { git: true, node: true, npm: true, python3: true, pip: true, go: true, dotnet: true }
+  const tudo = { git: true, node: true, npm: true, python3: true, pip: true, uv: true, go: true, dotnet: true }
   const projeto = (py: string | null) => async () => ({ arquivos: ['pyproject.toml', 'tests'], pasta: 'src-maf', pythonMinimo: py })
   const dp = (versao: string | null, py: string | null, extra: Record<string, unknown> = {}) => ({ imagem: 'super-factory-sandbox:latest', ferramentas: async () => tudo, arquivosDaRaiz: async () => null, projeto: projeto(py), versaoDoPython: async () => versao, ...extra })
   const cardPy = { repositorio: 'juliopessan/src-amf-python', branchBase: 'main', provedor: 'github' }
@@ -4769,7 +4769,7 @@ assert.equal(
     return new Response('{}', { status: 404 })
   }) as typeof fetch
   const lido = await lerProjetoDoGithub('juliopessan/src-amf-python', 'main', { fetch: gh, token: TOKEN_TESTE })
-  assert.deepEqual(lido, { arquivos: ['pyproject.toml'], pasta: 'src-maf', pythonMinimo: '3.13' }, 'um nível: os arquivos da pasta src-maf, sem o frontend de dois níveis')
+  assert.deepEqual(lido, { arquivos: ['pyproject.toml'], pasta: 'src-maf', pythonMinimo: '3.13', usaUv: false }, 'um nível: os arquivos da pasta src-maf, sem o frontend de dois níveis')
   assert.equal(await lerProjetoDoGithub('juliopessan/src-amf-python', 'dev', { fetch: gh, token: TOKEN_TESTE }), null, 'branch que não existe')
 
   // o fluxo todo, com o projeto em subpasta: baseline, lint e testes rodam dentro dela, e os comandos de git ficam na raiz
@@ -5110,7 +5110,7 @@ assert.equal(
     assert.ok(!/ATENÇÃO/.test(viaTool2.resumo))
 
     // iniciar: recusa card e pedido de outro repositório
-    const preflight = { imagem: 'i', ferramentas: async () => ({ git: true, node: true, npm: true, python3: true, pip: true, go: true, dotnet: true }), arquivosDaRaiz: async () => ['package.json'] }
+    const preflight = { imagem: 'i', ferramentas: async () => ({ git: true, node: true, npm: true, python3: true, pip: true, uv: true, go: true, dotnet: true }), arquivosDaRaiz: async () => ['package.json'] }
     const livre = { titulo: 'Trabalho avulso', descricao: 'Descrição longa o bastante para o pedido avulso.', criterios: 'Critério observável aqui', provedor: 'github' as const, repositorio: 'juliopessan/outro-projeto' }
     let prep = await po.prepararOnda({ cardIds: ['C-1', 'C-22', 'C-23'], pedidos: [livre], repositorio: ENSAIO }, { preflight })
     assert.deepEqual(prep.pedidos.map((p) => p.cardId), ['C-22', 'C-23'])
