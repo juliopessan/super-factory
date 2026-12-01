@@ -43,7 +43,8 @@ const disparos: Disparo[] = []
 function disparo(ok = true) {
   return async (e: Disparo) => {
     disparos.push(e)
-    if (ok) atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (e.cardIds.includes(c.id) ? { ...c, coluna: 'build' as const, onda: 9 } : c)) }))
+    // A execução acabou de começar: dá sinal "agora" (o relógio do teste anda semanas à frente do relógio real).
+    if (ok) atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (e.cardIds.includes(c.id) ? { ...c, coluna: 'build' as const, onda: 9 } : c)), runs: Object.fromEntries(Object.entries(s.runs).map(([k, r]) => [k, e.cardIds.includes(r.card.id) ? { ...r, atualizadoEm: '9999-12-31T00:00:00.000Z' } : r])) }))
     return { ok, nota: ok ? 'onda iniciada' : 'BLOCKED: a imagem do sandbox não existe neste servidor.' }
   }
 }
@@ -177,7 +178,50 @@ const semTeto = () => false
   assert.equal([coluna(x1), coluna(x2)].filter((c) => c === 'build').length, 1)
   r = await es.cicloDaEsteira({ disparar: disparo(), config, tetoDoDiaAtingido: semTeto, agora: new Date(quando.getTime() + 18 * 60_000), env: {} })
   assert.equal(r.disparos.length, 0, 'com o teste rodando, não manda outro')
+  // o teste admitido ainda esperando vaga em ready também segura o segundo
+  atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (c.coluna === 'build' && c.repositorio === R ? { ...c, coluna: 'ready' as const } : c)) }))
+  r = await es.cicloDaEsteira({ disparar: disparo(), config, tetoDoDiaAtingido: semTeto, agora: new Date(quando.getTime() + 19 * 60_000), env: {} })
+  assert.equal(r.disparos.length, 0, 'admitido em ready conta como teste em andamento')
   delete process.env.SUPER_FACTORY_DISJUNTOR_AUTO_MIN
+}
+
+// ---------- admitidos esperando vaga na onda ocupam vaga (não estoura o limite) ----------
+{
+  // Quadro limpo: o que sobrou dos blocos anteriores vai para review.
+  atualizarEstado((s) => ({ ...s, cards: s.cards.map((x) => (x.coluna !== 'blocked' ? { ...x, coluna: 'review' as const } : x)) }))
+  const ids = [novoCard('acme/fila'), novoCard('acme/fila'), novoCard('acme/fila'), novoCard('acme/fila')]
+  // A onda real reserva todos e só começa alguns: aqui nenhum sai de ready ainda.
+  const reserva = async (e: Disparo) => {
+    disparos.push(e)
+    atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (e.cardIds.includes(c.id) ? { ...c, onda: 21 } : c)) }))
+    return { ok: true, nota: 'onda iniciada' }
+  }
+  let r = await es.cicloDaEsteira({ disparar: reserva, config, tetoDoDiaAtingido: semTeto, agora: em(60_000), env: {} })
+  assert.equal(r.disparos[0]?.cardIds.length, 3, 'três vagas')
+  r = await es.cicloDaEsteira({ disparar: reserva, config, tetoDoDiaAtingido: semTeto, agora: em(60_002), env: {} })
+  assert.equal(r.emAndamento, 3, 'os admitidos ainda em ready contam como ocupados')
+  assert.equal(r.disparos.length, 0, 'não abre outra onda por cima')
+  // um começa e termina: abre uma vaga e o quarto entra
+  atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (c.id === ids[0] ? { ...c, coluna: 'review' as const } : c)) }))
+  r = await es.cicloDaEsteira({ disparar: reserva, config, tetoDoDiaAtingido: semTeto, agora: em(60_004), env: {} })
+  assert.deepEqual(r.disparos.map((x) => x.cardIds), [[ids[3]]])
+  // reserva feita à mão (sem a esteira) não ocupa vaga
+  const mao = novoCard('acme/fila')
+  atualizarEstado((s) => ({ ...s, cards: s.cards.map((c) => (ids.includes(c.id) ? { ...c, coluna: 'review' as const, onda: null } : c.id === mao ? { ...c, onda: 30 } : c)) }))
+  r = await es.cicloDaEsteira({ disparar: reserva, config, tetoDoDiaAtingido: semTeto, agora: em(60_006), env: {} })
+  assert.equal(r.emAndamento, 0)
+}
+
+// ---------- card que já enviou a branch não volta sozinho (refazer colidiria com a branch remota) ----------
+{
+  const e1 = novoCard('acme/entrega')
+  const run = Object.values(lerEstado().runs).find((r) => r.card.id === e1)!
+  const enviado = { ...run, trilha: [...run.trilha, { sequencia: 99, runId: run.runId, em: em(70_000).toISOString(), estagio: 'delivery' as const, tipo: 'observed' as const, resumo: 'Branch factory/x enviada.', ator: 'factory' }] }
+  persistir({ ...parar(enviado, 'Não consegui abrir o PR: fetch failed'), atualizadoEm: em(70_000).toISOString() })
+  assert.equal(es.paradaDeAmbiente('Não consegui abrir o PR: fetch failed'), true)
+  const r = await es.cicloDaEsteira({ disparar: disparo(), config, tetoDoDiaAtingido: semTeto, agora: em(71_000), env: {} })
+  assert.equal(r.devolvidos.includes(e1), false)
+  assert.equal(coluna(e1), 'blocked', 'fica para uma pessoa')
 }
 
 // ---------- decisão vencida: vale o padrão, sem ninguém responder ----------

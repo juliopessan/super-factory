@@ -114,8 +114,9 @@ export function registrarDesfecho(entrada: { repositorio: string | null | undefi
     const emTeste = auto && antes.aberto?.testeEm != null && Date.parse(antes.aberto.testeEm) <= agora.getTime()
     if (entrada.ok) {
       circuito = { ...circuito, falhasSeguidas: 0, ultimoSucessoEm: agora.toISOString() }
-      if (antes.aberto && auto) {
-        // Retomada automática: uma execução que terminou bem fecha o circuito (o repositório voltou a funcionar).
+      if (antes.aberto && emTeste) {
+        // Retomada automática: só uma execução que terminou bem DURANTE o teste fecha o circuito. Uma que começou antes de
+        // o circuito abrir e terminou bem não pula a espera (inicial ou dobrada).
         fechouSozinho = antes.aberto.decisaoId ?? ''
         circuito = { ...circuito, aberto: null, reaberturas: 0, recentes: [], retomadoEm: agora.toISOString(), retomadoPor: QUEM_RETOMA_SOZINHO }
       } else if (!antes.aberto) circuito = { ...circuito, reaberturas: 0 }

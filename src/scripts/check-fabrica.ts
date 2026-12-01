@@ -373,6 +373,10 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
   assert.equal(falha('C-a5', 51).circuito.aberto!.testeEm, em(111).toISOString())
   // a espera não passa de 4 h
   assert.equal(dj.esperaDaRetomadaMs(10, cfg), 240 * 60_000)
+  // uma execução que terminou bem ANTES da hora do teste (começou antes de o circuito reabrir) não pula a espera
+  const cedo = dj.registrarDesfecho({ repositorio: R, cardId: 'C-a5b', ok: true }, cfg, em(100))!
+  assert.equal(cedo.aberto, true, 'sucesso antes de testeEm não fecha')
+  assert.equal(cedo.circuito.aberto!.testeEm, em(111).toISOString())
   // o teste passa: fecha sozinho, zera as reaberturas e fecha o alarme
   const ok = dj.registrarDesfecho({ repositorio: R, cardId: 'C-a6', ok: true }, cfg, em(115))!
   assert.equal(ok.aberto, false)

@@ -29,6 +29,8 @@ export type EstadoDaEsteira = {
   devolvidos: Record<string, { n: number; em: string }>
   /** Repositório cuja onda foi recusada (sandbox, triagem…): espera antes de tentar de novo, para não repetir a conferência a cada ciclo. */
   esperas: Record<string, { n: number; ate: string; motivo: string }>
+  /** Cards que a esteira já mandou para uma onda e ainda esperam vaga em ready: ocupam vaga até começar ou desistir. */
+  admitidos?: Record<string, { em: string; repositorio: string }>
 }
 
 export const ESTADO_INICIAL: EstadoDaEsteira = { ligada: null, alteradaPor: null, alteradaEm: null, ultimoCiclo: null, ultimaNota: null, devolvidos: {}, esperas: {} }
@@ -94,13 +96,26 @@ function tetoDoDiaPadrao(): boolean {
   return tetos.dia > 0 && gastoDoDia() >= tetos.dia
 }
 
-function emAndamento(estado: FabricaEstado, agora: Date): number {
+/**
+ * Cards que ocupam vaga: em build/qa com sinal recente, ou admitidos pela esteira numa onda e ainda esperando em ready
+ * (a onda roda poucos por vez; os outros ficam reservados até abrir vaga). Reserva feita à mão, sem disparo, não conta.
+ */
+function ocupados(estado: FabricaEstado, agora: Date, repositorio?: string): number {
+  const admitidos = estadoDaEsteira(estado).admitidos ?? {}
   return estado.cards.filter((c) => {
-    if (c.coluna !== 'build' && c.coluna !== 'qa') return false
-    // Execução que não dá sinal há horas (servidor reiniciou no meio) não ocupa vaga para sempre.
+    if (repositorio && chaveDoRepositorio(c.repositorio) !== repositorio) return false
     const run = Object.values(estado.runs).find((r) => r.card.id === c.id)
-    return !run || agora.getTime() - Date.parse(run.atualizadoEm) < PARADO_HA_MUITO_MS
+    // Execução que não dá sinal há horas (servidor reiniciou no meio) não ocupa vaga para sempre.
+    if (c.coluna === 'build' || c.coluna === 'qa') return !run || agora.getTime() - Date.parse(run.atualizadoEm) < PARADO_HA_MUITO_MS
+    const adm = admitidos[c.id]
+    return c.coluna === 'ready' && c.onda !== null && adm !== undefined && agora.getTime() - Date.parse(adm.em) < PARADO_HA_MUITO_MS
   }).length
+}
+
+/** A execução já enviou a branch (ou tentou abrir o PR)? Refazer do zero colidiria com a branch remota: fica para uma pessoa. */
+function jaEntregou(estado: FabricaEstado, cardId: string): boolean {
+  const run = Object.values(estado.runs).find((r) => r.card.id === cardId)
+  return Boolean(run && (run.entrega || run.trilha.some((e) => e.estagio === 'delivery')))
 }
 
 /** Um ciclo da esteira. Não usa modelo; quem gasta é a onda que ele dispara, com as travas de sempre. */
@@ -128,7 +143,7 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
   const memoria = estadoDaEsteira(estado)
   for (const card of estado.cards.filter((c) => c.coluna === 'blocked')) {
     const motivo = lerCardCompleto(card.id, estado)?.execucao?.motivo ?? null
-    if (!paradaDeAmbiente(motivo)) continue
+    if (!paradaDeAmbiente(motivo) || jaEntregou(estado, card.id)) continue
     const antes = memoria.devolvidos[card.id]
     const n = antes?.n ?? 0
     if (n >= config.devolucoes) continue
@@ -148,7 +163,7 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
 
   // 4. Dispara a onda com os cards ready, por repositório, até as vagas acabarem.
   estado = lerEstado()
-  resumo.emAndamento = emAndamento(estado, agora)
+  resumo.emAndamento = ocupados(estado, agora)
   let vagas = config.simultaneos - resumo.emAndamento
   if (vagas <= 0) return fechar(`${resumo.emAndamento} execução(ões) em andamento: sem vaga neste ciclo.`)
   const prontos = estado.cards.filter((c) => c.coluna === 'ready').sort((a, b) => Number(a.id.slice(2)) - Number(b.id.slice(2)))
@@ -159,9 +174,8 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
     if (espera && Date.parse(espera.ate) > agora.getTime()) continue
     const situacao = situacaoDoCircuito(repositorio, lerEstado(), agora)
     if (situacao === 'aberto') continue
-    // Em teste: uma execução por vez, e só se nenhuma do repositório já estiver rodando.
-    const doRepo = lerEstado().cards.filter((c) => chaveDoRepositorio(c.repositorio) === chave && (c.coluna === 'build' || c.coluna === 'qa')).length
-    if (situacao === 'em-teste' && doRepo > 0) continue
+    // Em teste: uma execução por vez, e só se nenhuma do repositório já estiver rodando ou admitida esperando vaga.
+    if (situacao === 'em-teste' && ocupados(lerEstado(), agora, chave) > 0) continue
     const limite = situacao === 'em-teste' ? 1 : Math.min(vagas, 5)
     const plano = planejarOndaDeCards({ repositorio, limite, reservar: false }, lerEstado())
     if (plano.cardIds.length === 0) continue
@@ -170,13 +184,17 @@ export async function cicloDaEsteira(deps: DepsDaEsteira): Promise<ResumoDoCiclo
     atualizarEstado((e) => {
       const m = estadoDaEsteira(e)
       const esperas = { ...m.esperas }
-      if (r.ok) delete esperas[chave]
-      else {
+      const admitidos = { ...(m.admitidos ?? {}) }
+      if (r.ok) {
+        delete esperas[chave]
+        for (const id of plano.cardIds) admitidos[id] = { em: agora.toISOString(), repositorio: chave }
+      } else {
         const n = (m.esperas[chave]?.n ?? 0) + 1
         esperas[chave] = { n, ate: new Date(agora.getTime() + (ESPERAS_MIN[Math.min(n - 1, ESPERAS_MIN.length - 1)] ?? 15) * 60_000).toISOString(), motivo: r.nota.slice(0, 200) }
       }
-      // Card que voltou a rodar começa a contagem de devoluções do zero quando terminar bem (o PR abre); aqui só limpa a espera.
-      return { ...e, esteira: { ...m, esperas } }
+      // Admissões antigas (o card já começou, terminou ou saiu de ready) não precisam ficar guardadas.
+      for (const [id, a] of Object.entries(admitidos)) if (agora.getTime() - Date.parse(a.em) >= PARADO_HA_MUITO_MS || !e.cards.some((c) => c.id === id && c.coluna === 'ready')) if (!plano.cardIds.includes(id)) delete admitidos[id]
+      return { ...e, esteira: { ...m, esperas, admitidos } }
     })
     if (r.ok) vagas -= plano.cardIds.length
   }
