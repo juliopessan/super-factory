@@ -87,7 +87,7 @@ const BASE = [
   'PASS só existe com evidência observada. NOT_RUN e BLOCKED são resultados válidos.',
   'Não peça e não execute comando de shell. Não faça force-push nem commit direto em main ou master.',
   'Quando uma ferramenta devolver resumo, mostre esse texto. Não invente issue, work item ou aprovação.',
-  'As skills do workspace são leitura. A skill super-factory manda: não execute script, shell, merge, force-push nem deploy.',
+  'As skills do workspace são leitura (em /skills; a documentação de operação está em /docs). A skill super-factory manda: não execute script, shell, merge, force-push nem deploy. Documento de plano de criação ou de feature nova: siga a skill plano-de-feature (é o caminho principal da Factory). Esteira, card parado, pausa ou disjuntor: a skill esteira.',
   'A base do projeto é por repositório. Se lerBaseProjeto disser que está vazia, não invente regra do cliente.',
   'A política é entrega humana. Um relato de merge, mesmo confiante, não aprova o gate beforeMerge.',
   'Na instalação, use conduzirInstalacao. Um erro fica no mesmo passo. Não peça chave, token ou senha.',
