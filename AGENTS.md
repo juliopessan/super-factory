@@ -86,3 +86,4 @@ npm audit --omit=dev
 - 2026-12-01: em JS dentro de template literal TS, regex com `\/` perde a barra. Prefira `indexOf`/`startsWith`.
 - 2026-12-01: o GitHub MCP foi aposentado nesta organização. Use `gh api` REST (`/pulls/{n}/ccr/review_threads` para os comentários de revisão).
 - 2026-12-01: o Workspace do Studio ("Habilidades") monta só `/skills` e `/docs`, em leitura. A raiz não entra: tem `.env` e o cofre em `data/`. O `LocalFilesystem` não filtra arquivos, então não monte uma pasta que tenha segredo.
+- 2026-12-01: para isolar memória por pessoa, grave `MASTRA_RESOURCE_ID_KEY` no `requestContext` do Hono (`c.get('requestContext')`) no middleware do servidor. O Mastra cria esse contexto antes do `server.middleware`, prefere esse valor ao do corpo e devolve 403 em conversa de outro `resourceId`. Teste com dois cookies de sessão assinados (`assinar` do `auth.ts`).

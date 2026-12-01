@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { vincularPessoa } from './pessoa.ts'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
@@ -521,7 +522,7 @@ function menuLigado(): boolean {
   else if (inicial.modo === 'invalido') console.warn(`[auth] SUPER_FACTORY_AUTH=github, mas falta: ${inicial.faltando.join(', ')}. Tudo fora das páginas públicas fica fechado.`)
 }
 
-export async function marcaSuperFactory(c: { req: Pedido; res: Response }, next: () => Promise<void>) {
+export async function marcaSuperFactory(c: { req: Pedido; res: Response; get?: (chave: string) => unknown }, next: () => Promise<void>) {
   const caminho = c.req.path
   // O porteiro vem antes de qualquer leitura de corpo: quem não entrou não gasta nada do servidor.
   const cfg = lerConfig()
@@ -529,6 +530,8 @@ export async function marcaSuperFactory(c: { req: Pedido; res: Response }, next:
   if (caminho === '/factory/webhook/github') return tratarWebhook(c.req.raw)
   const decisao = await porteiro(c.req.raw, cfg, (p) => ehPublico(p, Object.keys(ARQUIVOS_PUBLICOS)), PAGINAS)
   if (decisao.tipo === 'resposta') return decisao.resposta
+  // Com o login ligado, a memória é da pessoa da sessão (o Mastra ignora o resourceId que o navegador mandar).
+  vincularPessoa(c, decisao.usuario)
   const acesso = await tratarAcesso(c.req.raw, cfg, decisao.usuario)
   if (acesso) return acesso
   await limparEntrada(c.req)
