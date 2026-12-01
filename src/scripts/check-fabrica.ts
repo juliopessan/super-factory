@@ -11,6 +11,8 @@ import type { EntradaDoPedido } from '../factory/decisoes.ts'
 const diretorio = fs.mkdtempSync(path.join(os.tmpdir(), 'sf-check-fabrica-'))
 process.env.FACTORY_STATE_PATH = path.join(diretorio, 'state.json')
 for (const nome of ['SUPER_FACTORY_DISJUNTOR_SEGUIDAS', 'SUPER_FACTORY_DISJUNTOR_HORA']) delete process.env[nome]
+// Os testes antigos do disjuntor são do modo manual (só uma pessoa retoma); o automático tem bloco próprio, com relógio explícito.
+process.env.SUPER_FACTORY_DISJUNTOR_AUTO_MIN = '0'
 
 const d = await import('../factory/decisoes.ts')
 const dj = await import('../factory/disjuntor.ts')
@@ -211,9 +213,10 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
 
 // ---------- disjuntor ----------
 {
-  const cfg = dj.lerConfigDoDisjuntor({})
-  assert.deepEqual(cfg, { seguidas: 3, hora: 5 })
-  assert.deepEqual(dj.lerConfigDoDisjuntor({ SUPER_FACTORY_DISJUNTOR_SEGUIDAS: '0', SUPER_FACTORY_DISJUNTOR_HORA: 'abc' }), { seguidas: 0, hora: 5 })
+  assert.deepEqual(dj.lerConfigDoDisjuntor({}), { seguidas: 3, hora: 5, autoMin: 15 }, 'por padrão retoma sozinho em 15 min')
+  assert.deepEqual(dj.lerConfigDoDisjuntor({ SUPER_FACTORY_DISJUNTOR_SEGUIDAS: '0', SUPER_FACTORY_DISJUNTOR_HORA: 'abc', SUPER_FACTORY_DISJUNTOR_AUTO_MIN: '9999' }), { seguidas: 0, hora: 5, autoMin: 240 })
+  const cfg = dj.lerConfigDoDisjuntor()
+  assert.equal(cfg.autoMin, 0, 'AUTO_MIN=0: modo manual')
   const R = 'acme/pedidos'
   const falha = (cardId: string, min: number, motivo = 'Os testes falharam.') => dj.registrarDesfecho({ repositorio: R, cardId, ok: false, motivo }, cfg, depois(min))
 
@@ -343,6 +346,48 @@ function entrada(mudar: Partial<EntradaDoPedido> = {}): EntradaDoPedido {
   assert.match(dj.ensaiarDisjuntor('acme/novo', 3, desligado, lerEstado(), T0).resumo, /desligado/)
 }
 
+
+
+// ---------- disjuntor com retomada automática (meio-aberto) ----------
+{
+  const cfg = { seguidas: 3, hora: 0, autoMin: 15 }
+  const R = 'acme/auto'
+  const T = new Date('2026-11-27T10:00:00Z')
+  const em = (min: number) => new Date(T.getTime() + min * 60_000)
+  const falha = (id: string, min: number) => dj.registrarDesfecho({ repositorio: R, cardId: id, ok: false, motivo: 'Os testes falharam.' }, cfg, em(min))!
+  falha('C-a1', 0); falha('C-a2', 1)
+  const abre = falha('C-a3', 2)
+  assert.equal(abre.abriuAgora, true)
+  assert.equal(abre.circuito.aberto!.testeEm, em(17).toISOString(), 'teste 15 min depois de abrir')
+  assert.equal(dj.situacaoDoCircuito(R, lerEstado(), em(10), cfg), 'aberto')
+  assert.match(dj.bloqueioDoDisjuntor(R, lerEstado(), em(10), cfg)!, /execução de teste sozinho a partir de 2026-11-27 10:17 UTC/)
+  assert.equal(dj.situacaoDoCircuito(R, lerEstado(), em(17), cfg), 'em-teste')
+  assert.equal(dj.bloqueioDoDisjuntor(R, lerEstado(), em(17), cfg), null, 'passada a espera, deixa passar o teste')
+  // o teste falha: reabre com a espera dobrada (30 min)
+  const r1 = falha('C-a4', 20)
+  assert.equal(r1.aberto, true)
+  assert.equal(r1.abriuAgora, false, 'não abre outro alarme')
+  assert.equal(r1.circuito.reaberturas, 1)
+  assert.equal(r1.circuito.aberto!.testeEm, em(50).toISOString())
+  // de novo: 60 min
+  assert.equal(falha('C-a5', 51).circuito.aberto!.testeEm, em(111).toISOString())
+  // a espera não passa de 4 h
+  assert.equal(dj.esperaDaRetomadaMs(10, cfg), 240 * 60_000)
+  // o teste passa: fecha sozinho, zera as reaberturas e fecha o alarme
+  const ok = dj.registrarDesfecho({ repositorio: R, cardId: 'C-a6', ok: true }, cfg, em(115))!
+  assert.equal(ok.aberto, false)
+  assert.equal(ok.circuito.retomadoPor, dj.QUEM_RETOMA_SOZINHO)
+  assert.equal(ok.circuito.reaberturas, 0)
+  assert.equal(dj.situacaoDoCircuito(R, lerEstado(), em(115), cfg), 'fechado')
+  const alarme = (lerEstado().decisoes ?? []).find((p) => p.id === abre.decisaoId)!
+  assert.equal(alarme.estado, 'padrao-aplicado')
+  assert.equal(alarme.decididoPor, dj.QUEM_RETOMA_SOZINHO)
+  // modo manual (autoMin 0): sem testeEm, nunca em teste
+  const man = { seguidas: 1, hora: 0, autoMin: 0 }
+  const m = dj.registrarDesfecho({ repositorio: 'acme/manual', cardId: 'C-m1', ok: false, motivo: 'x' }, man, T)!
+  assert.equal(m.circuito.aberto!.testeEm, null)
+  assert.equal(dj.situacaoDoCircuito('acme/manual', lerEstado(), em(10_000), man), 'aberto')
+}
 
 // ---------- pausa automática por limite do provedor do modelo ----------
 {

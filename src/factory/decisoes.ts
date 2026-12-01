@@ -69,8 +69,8 @@ export type EntradaDoPedido = {
   /** Rótulo (A, B, …) da opção recomendada; "não fazer" é a última letra. */
   recomendada: string
   porque: string
-  /** Rótulo do padrão e prazo em dias. Obrigatório quando alguma opção é reversível. */
-  padrao?: { opcao: string; prazoDias: number }
+  /** Rótulo do padrão e prazo (em dias, ou em horas para a esteira automática não esperar um dia). Obrigatório quando alguma opção é reversível. */
+  padrao?: { opcao: string; prazoDias?: number; prazoHoras?: number }
   naoMedido: string
 }
 
@@ -128,14 +128,18 @@ export function abrirPedido(e: EntradaDoPedido, agora: Date = new Date()): Resul
     const op = v.opcoes.find((o) => o.rotulo === e.padrao!.opcao.trim().toUpperCase())
     if (!op) return { ok: false, pedido: null, nota: `O padrão ${e.padrao.opcao} não é uma das opções.` }
     if (!op.reversivel) return { ok: false, pedido: null, nota: `O padrão tem de ser o caminho reversível, e a opção ${op.rotulo} não é. Escolha ${reversiveis.map((o) => o.rotulo).join(' ou ')}.` }
-    if (!Number.isInteger(e.padrao.prazoDias) || e.padrao.prazoDias < 1 || e.padrao.prazoDias > 30) return { ok: false, pedido: null, nota: 'O prazo do padrão é de 1 a 30 dias.' }
-    padrao = { opcao: op.rotulo, vence: new Date(agora.getTime() + e.padrao.prazoDias * 86_400_000).toISOString() }
+    const { prazoDias, prazoHoras } = e.padrao
+    if (prazoHoras !== undefined) {
+      if (!Number.isInteger(prazoHoras) || prazoHoras < 1 || prazoHoras > 720) return { ok: false, pedido: null, nota: 'O prazo do padrão em horas é de 1 a 720.' }
+    } else if (prazoDias === undefined || !Number.isInteger(prazoDias) || prazoDias < 1 || prazoDias > 30) return { ok: false, pedido: null, nota: 'O prazo do padrão é de 1 a 30 dias (ou de 1 a 720 horas).' }
+    const ms = prazoHoras !== undefined ? prazoHoras * 3_600_000 : prazoDias! * 86_400_000
+    padrao = { opcao: op.rotulo, vence: new Date(agora.getTime() + ms).toISOString() }
   }
   if ((lerEstado().decisoes ?? []).filter((p) => p.estado === 'aberto').length >= MAXIMO_ABERTOS) return { ok: false, pedido: null, nota: `Já há ${MAXIMO_ABERTOS} pedidos abertos. Resolva ou cancele alguns antes de abrir outro: pedido demais vira ruído.` }
   const quem = (e.quemDecide ?? 'dono').trim().slice(0, 60) || 'dono'
   const pedido = montar({ tipo: 'geral', pergunta: e.pergunta.trim(), quemDecide: quem, parado: e.parado?.trim().slice(0, 200) || null, cardId: e.cardId ?? null, repositorio: e.repositorio ?? null, criterio: null, criterioTexto: null, opcoes: v.opcoes, recomendacao: { opcao: rotulo, porque: e.porque.trim() }, padrao, naoMedido: e.naoMedido.trim() }, agora)
   atualizarEstado((s) => guardar(s, pedido))
-  return { ok: true, pedido, nota: padrao ? `Pedido ${pedido.id} aberto. Se ninguém responder até ${padrao.vence.slice(0, 10)}, vale a opção ${padrao.opcao}; o trabalho que não depende dele segue.` : `Pedido ${pedido.id} aberto. Nenhuma opção é reversível, então o prazo não corre: ele espera a resposta.` }
+  return { ok: true, pedido, nota: padrao ? `Pedido ${pedido.id} aberto. Se ninguém responder até ${padrao.vence.slice(0, 16).replace('T', ' ')} UTC, vale a opção ${padrao.opcao}; o trabalho que não depende dele segue.` : `Pedido ${pedido.id} aberto. Nenhuma opção é reversível, então o prazo não corre: ele espera a resposta.` }
 }
 
 /** Pedido para dispensar ou reinterpretar um critério de aceite. O padrão é manter o critério exigido. */

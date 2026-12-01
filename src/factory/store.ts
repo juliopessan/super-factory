@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import type { EstadoDoDisjuntor } from './disjuntor.ts'
 import type { PausaDoModelo } from './pausa-do-modelo.ts'
+import type { EstadoDaEsteira } from './esteira.ts'
 import type { PedidoDeDecisao } from './decisoes.ts'
 import type { Licao } from './licoes.ts'
 import type { Card, Estado, Evento } from './schemas.ts'
@@ -23,6 +24,8 @@ export type FabricaEstado = {
   disjuntor?: EstadoDoDisjuntor
   /** Pausa automática por limite do provedor do modelo (termina sozinha na hora de retorno). */
   pausaDoModelo?: PausaDoModelo | null
+  /** Esteira contínua: ligada/desligada, último ciclo, devoluções e esperas por repositório. */
+  esteira?: EstadoDaEsteira
 }
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -91,6 +94,7 @@ export function lerEstado(): FabricaEstado {
     decisoes: bruto.decisoes ?? [],
     disjuntor: bruto.disjuntor ?? { circuitos: {} },
     pausaDoModelo: bruto.pausaDoModelo ?? null,
+    ...(bruto.esteira ? { esteira: bruto.esteira } : {}),
   }
 }
 
