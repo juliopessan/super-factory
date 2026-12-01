@@ -206,6 +206,8 @@ ${ESTILO_MCPS}
     entrada.setAttribute('aria-label', item.rotulo)
     entrada.placeholder = item.secreto ? (item.configurada ? '•••••••• (cole outro valor para trocar)' : 'Cole a chave aqui') : (item.exemplo || 'nome da organização')
     if (!item.secreto && item.valor) entrada.value = item.valor
+    // Campo de papel: sugere os modelos dos provedores que já têm chave (datalist montado em desenhar).
+    if (item.grupo === 'papel') entrada.setAttribute('list', 'sf-modelos')
     linha.appendChild(entrada)
     var testar = criar('button', '', 'Testar'); testar.type = 'button'
     var salvar = criar('button', 'primario', 'Salvar'); salvar.type = 'submit'
@@ -260,6 +262,12 @@ ${ESTILO_MCPS}
     if (estado.cofre.corrompido) avisos.appendChild(criar('div', 'aviso erro', 'O arquivo de chaves não abriu com a chave mestra atual. Nada será gravado até isso ser resolvido, para não perder o que existe.'))
     else if (estado.cofre.chaveDe === 'arquivo') avisos.appendChild(criar('div', 'aviso', 'A chave mestra está no mesmo disco do cofre. Em produção, defina SUPER_FACTORY_MASTER_KEY no .env.'))
     lista.textContent = ''
+    var sugestoes = document.getElementById('sf-modelos')
+    if (!sugestoes) { sugestoes = criar('datalist'); sugestoes.id = 'sf-modelos'; document.body.appendChild(sugestoes) }
+    sugestoes.textContent = ''
+    var modelosDoPapel = (estado.modelos || []).slice()
+    modelosDoPapel.push('mesmo')
+    modelosDoPapel.forEach(function (m) { var o = document.createElement('option'); o.value = m; sugestoes.appendChild(o) })
     var grupos = [['modelo', 'Provedores de modelo'], ['papel', 'Qual modelo cada papel usa'], ['repositorio', 'Repositórios']]
     grupos.forEach(function (g) {
       lista.appendChild(criar('h2', '', g[1]))

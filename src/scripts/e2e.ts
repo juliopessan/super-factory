@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const BASE = 'http://localhost:4721'
 // Cartões fixos do painel de chaves; provedores adicionados pelo + (ou exportados no ambiente) somam a eles.
-const FIXAS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'SUPER_FACTORY_BUILDER_MODEL', 'SUPER_FACTORY_MODEL', 'SUPER_FACTORY_REVIEWER_MODEL', 'GITHUB_TOKEN', 'GITHUB_PROJECT_TOKEN', 'AZURE_DEVOPS_ORG', 'AZURE_DEVOPS_PAT']
+const FIXAS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'SUPER_FACTORY_BUILDER_MODEL', 'SUPER_FACTORY_MODEL', 'SUPER_FACTORY_REVIEWER_MODEL', 'GITHUB_TOKEN', 'GITHUB_PROJECT_TOKEN', 'AZURE_DEVOPS_ORG', 'AZURE_DEVOPS_PAT']
 let totalDeCartoes = FIXAS.length
 const saida = process.env.E2E_OUT ?? fs.mkdtempSync(path.join(os.tmpdir(), 'sf-e2e-'))
 const SEGREDO = 'ghp_' + Array.from({ length: 36 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]).join('')
@@ -206,7 +206,7 @@ async function testarWorkflow(): Promise<void> {
 
   const status = await fetch(BASE + '/configuracoes/chaves')
   const itens = ((await status.json()) as { itens?: Array<{ nome: string; valor: string | null }> }).itens ?? []
-  conferir('chaves: o painel lista as dez chaves fixas (sete de acesso e os três papéis) e não devolve nenhum segredo', status.status === 200 && FIXAS.every((n) => itens.some((item) => item.nome === n)) && itens.every((item) => item.nome === 'AZURE_DEVOPS_ORG' || /^SUPER_FACTORY_/.test(item.nome) || item.valor === null))
+  conferir('chaves: o painel lista as onze chaves fixas (oito de acesso e os três papéis) e não devolve nenhum segredo', status.status === 200 && FIXAS.every((n) => itens.some((item) => item.nome === n)) && itens.every((item) => item.nome === 'AZURE_DEVOPS_ORG' || /^SUPER_FACTORY_/.test(item.nome) || item.valor === null))
   totalDeCartoes = itens.length
   const semOrigem = await fetch(BASE + '/configuracoes/chaves', { method: 'POST', headers: { 'content-type': 'application/json', 'x-sf-csrf': '1' }, body: JSON.stringify({ acao: 'remover', nome: 'GITHUB_TOKEN' }) })
   conferir('chaves: pedido sem Origin é recusado', semOrigem.status === 403)
