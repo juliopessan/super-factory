@@ -13,6 +13,7 @@ import {
 import { lerConfigDeMelhoria } from '../../factory/melhoria.ts'
 import { bloqueioDoDisjuntor, registrarDesfecho } from '../../factory/disjuntor.ts'
 import { bloqueioDaPausa, paraReady, pararPorErro } from '../../factory/pausa-do-modelo.ts'
+import { lerModelo, temChaveDoModelo, variaveisDoProvedor } from '../../factory/provedores.ts'
 import { melhoradorComAgente } from '../agents/melhorador.ts'
 import { gastoDoDia, lerTetos, registrarGasto } from '../../factory/custo.ts'
 import { guardarCapturaDoApp, guardarMapaDoRepositorio } from '../../factory/artefatos.ts'
@@ -22,7 +23,7 @@ import { criarExecutorDocker } from '../../factory/sandbox.ts'
 import { estadoSchema, pedidoSchema } from '../../factory/schemas.ts'
 import { persistir } from '../../factory/store.ts'
 import { implementadorDeComando, lerConfigDoImplementador } from '../../factory/implementadores.ts'
-import { implementadorComAgente } from '../agents/construtor.ts'
+import { implementadorComAgente, modeloDoConstrutor } from '../agents/construtor.ts'
 import { depsDeEnsaio } from './ensaio.ts'
 
 /** Dependências de verdade: Docker local, agente construtor e credenciais do ambiente. */
@@ -152,9 +153,11 @@ const preparar = createStep({
       const estado = persistir(contexto.estado.parado ? contexto.estado : paraReady(parar(contexto.estado, pausa)))
       throw new Error(`Parou em Receber o pedido: ${estado.motivo}`)
     }
-    const temModelo = ensaio || process.env.ANTHROPIC_API_KEY || process.env.SUPER_FACTORY_BUILDER_MODEL
-    if (!temModelo) {
-      const estado = persistir(parar(contexto.estado, 'O modo autônomo precisa de ANTHROPIC_API_KEY para o agente construtor escrever código. Cole a chave em Settings → Chaves e acessos, no Studio, ou marque ensaio para conhecer o fluxo.'))
+    // A chave exigida é a do provedor do modelo do construtor (Anthropic por padrão; DeepSeek, OpenRouter… pelo painel).
+    const modelo = modeloDoConstrutor()
+    if (!ensaio && !temChaveDoModelo(modelo)) {
+      const variavel = variaveisDoProvedor(lerModelo(modelo)?.provedor ?? '')[0] ?? 'a chave do provedor'
+      const estado = persistir(parar(contexto.estado, `O modo autônomo precisa de ${variavel} para o agente construtor (${modelo}) escrever código. Cole a chave em Settings → Chaves e acessos, no Studio (o + adiciona outros provedores), ou marque ensaio para conhecer o fluxo.`))
       throw new Error(`Parou em Receber o pedido: ${estado.motivo}`)
     }
     return { ...contexto, ensaio, pilha: empilhadoSobre ?? null }
